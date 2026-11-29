@@ -1,0 +1,947 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>Fogbound</title>
+<meta name="claude:viewport-fit-sides" content="cover">
+<meta name="description" content="Fogbound: a tethered multiplayer maze game in Godot 4. Nobody can see far, nobody can let go.">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=IBM+Plex+Mono:wght@400;500&family=IBM+Plex+Sans:wght@400;500;600&family=Pixelify+Sans:wght@500;600;700&family=Silkscreen&display=swap">
+<style>
+/* Layout: one 1080px corridor of sections ("rooms"); a fixed layer of four tethered agent cursors builds each room as it scrolls in. */
+:root{
+  color-scheme: dark;
+  --night:#141824; --fog2:#22283a; --fog3:#2e364c; --fog4:#3e4862;
+  --ink:#181420; --text:#d3d7e0; --dim:#8b93a9; --bright:#f1e8cf;
+  --glow:#b0965c; --glow-hi:#d9bd7c;
+  --green:#4dd94d; --yellow:#e6d933; --red:#e63333; --crit:#660000;
+  --console:#9966e6; --exit:#4de666; --clue:#66bff2;
+  --f-pixel:"Pixelify Sans","Silkscreen",ui-monospace,monospace;
+  --f-label:"Silkscreen",ui-monospace,monospace;
+  --f-body:"IBM Plex Sans",system-ui,-apple-system,"Segoe UI",sans-serif;
+  --f-mono:"IBM Plex Mono",ui-monospace,Menlo,Consolas,monospace;
+}
+*{box-sizing:border-box}
+html{scroll-behavior:smooth}
+@media (prefers-reduced-motion:reduce){html{scroll-behavior:auto}}
+body{background:var(--night);color:var(--text);font:16px/1.6 var(--f-body);-webkit-font-smoothing:antialiased}
+a{color:var(--glow-hi)}
+canvas{image-rendering:pixelated;image-rendering:crisp-edges;display:block}
+.sr{position:absolute;width:1px;height:1px;overflow:hidden;clip:rect(0 0 0 0);white-space:nowrap}
+.wrap{max-width:1080px;margin:0 auto;padding-left:max(16px,env(safe-area-inset-left,0px));padding-right:max(16px,env(safe-area-inset-right,0px))}
+:focus-visible{outline:2px solid var(--glow-hi);outline-offset:3px}
+
+/* HUD */
+.hud{position:fixed;top:0;left:0;right:0;z-index:60;background:var(--night);border-bottom:2px solid var(--fog3);padding-top:env(safe-area-inset-top,0px)}
+.hud-in{height:48px;display:flex;align-items:center;gap:16px}
+.brand{display:flex;align-items:center;gap:8px;text-decoration:none;color:var(--bright);font:14px/1 var(--f-label);letter-spacing:.06em}
+.brand canvas{width:32px;height:32px}
+.brand .dim{color:var(--dim)}
+.crew-status{display:flex;gap:12px;margin-left:auto;font:11px/1.1 var(--f-mono);color:var(--dim)}
+.cs{display:flex;align-items:center;gap:6px}
+.cs i{width:10px;height:10px;border:2px solid var(--ink)}
+.cs b{font-weight:500;color:var(--text)}
+.prog{display:flex;align-items:center;gap:10px;font:12px/1 var(--f-label);color:var(--text)}
+.bar{display:flex;gap:2px}
+.bar span{width:5px;height:12px;background:var(--fog3)}
+.bar span.on{background:var(--glow-hi)}
+.skip{font:11px/1 var(--f-label);background:transparent;color:var(--text);border:2px solid var(--fog4);padding:6px 8px;cursor:pointer}
+.skip:hover{border-color:var(--glow-hi)}
+@media (max-width:900px){.cs b,.cs em{display:none}.crew-status{gap:6px}}
+@media (max-width:560px){.brand .dim,.bar{display:none}.crew-status{display:none}.prog{margin-left:auto}}
+.cs em{font-style:normal}
+
+/* agents + ropes */
+.ropes{position:fixed;inset:0;width:100%;height:100%;pointer-events:none;z-index:40}
+.agents{position:fixed;inset:0;pointer-events:none;z-index:50;overflow:hidden}
+.agent{position:absolute;left:0;top:0;will-change:transform}
+.agent svg{display:block}
+.tag{position:absolute;left:14px;top:20px;display:flex;align-items:center;gap:6px;padding:3px 8px 3px 3px;background:var(--ac);color:var(--ink);border:2px solid var(--ink);box-shadow:3px 3px 0 var(--ink);white-space:nowrap;font:500 11px/1.2 var(--f-mono)}
+.tag canvas{width:32px;height:32px}
+.tag b{display:block;font-weight:500}
+.tag i{font-style:normal;opacity:.75}
+.agent.flip .tag{left:auto;right:8px;flex-direction:row-reverse;padding:3px 3px 3px 8px}
+@media (max-width:700px){.tag .tx{display:none}.tag,.agent.flip .tag{padding:3px}}
+
+/* log */
+.log{position:fixed;left:max(12px,env(safe-area-inset-left,0px));bottom:calc(12px + env(safe-area-inset-bottom,0px));z-index:60;width:330px;background:var(--night);border:2px solid var(--fog3);box-shadow:4px 4px 0 var(--ink);font:11px/1.55 var(--f-mono);color:var(--dim);padding:8px 10px}
+.log-h{display:flex;justify-content:space-between;font:10px/1 var(--f-label);letter-spacing:.06em;color:var(--glow-hi);margin-bottom:6px}
+.log ol{list-style:none;margin:0;padding:0;min-height:calc(1.55em * 5)}
+.log li{white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.log li b{font-weight:500}
+@media (max-width:900px){.log{width:auto;right:max(12px,env(safe-area-inset-right,0px));padding:6px 10px}.log ol{min-height:0}.log li:not(:last-child){display:none}.log-h{display:none}}
+
+/* type */
+h2,h3{margin:0}
+.eyebrow{margin:0;font:12px/1.2 var(--f-label);letter-spacing:.08em;text-transform:uppercase;color:var(--glow-hi)}
+h2{font:600 clamp(30px,4.6vw,48px)/1.08 var(--f-pixel);color:var(--bright);text-wrap:balance}
+h3{font:600 20px/1.2 var(--f-pixel);color:var(--bright)}
+p{margin:0}
+.lede{font-size:17px;max-width:62ch}
+.spec{display:inline-block;justify-self:start;font:13px/1.4 var(--f-mono);color:var(--dim);background:var(--fog2);padding:6px 10px}
+.btn{display:inline-flex;align-items:center;gap:8px;font:600 15px/1 var(--f-pixel);padding:12px 18px;border:2px solid var(--ink);background:var(--glow-hi);color:var(--ink);box-shadow:4px 4px 0 var(--ink);text-decoration:none;cursor:pointer}
+.btn:hover{transform:translate(-1px,-1px);box-shadow:5px 5px 0 var(--ink)}
+.btn:active{transform:translate(3px,3px);box-shadow:1px 1px 0 var(--ink)}
+.btn.ghost{background:transparent;color:var(--text);border-color:var(--fog4);box-shadow:none}
+.btn.small{font-size:13px;padding:8px 12px}
+.btn:disabled{opacity:.4;cursor:default;transform:none}
+.card{--bgc:var(--fog2);--bdc:var(--fog3);background:var(--bgc);border:2px solid var(--bdc);box-shadow:4px 4px 0 var(--ink)}
+
+/* build states (only when JS runs) */
+.js-build [data-b="frame"]{position:relative;background-color:color-mix(in srgb,var(--bgc,transparent) calc(var(--f,1)*100%),transparent);border-color:color-mix(in srgb,var(--bdc,transparent) calc(var(--f,1)*100%),transparent);box-shadow:calc(var(--f,1)*4px) calc(var(--f,1)*4px) 0 color-mix(in srgb,var(--ink) calc(var(--f,1)*100%),transparent)}
+.js-build [data-b="frame"].bld::after{content:"";position:absolute;left:-2px;top:-2px;width:calc(var(--d,0)*(100% + 4px));height:calc(var(--d,0)*(100% + 4px));border:2px dashed var(--ac);pointer-events:none;z-index:3}
+.js-build [data-b="place"]{opacity:var(--o,1);transform:scale(var(--s,1))}
+.js-build [data-b="place"].bld{outline:2px dashed var(--ac);outline-offset:3px}
+.js-build [data-b="wipe"]{clip-path:inset(0 calc((1 - var(--w,1))*100%) 0 0)}
+.ghost{color:transparent}
+.caret{position:relative}
+.bld .caret::after{content:"";position:absolute;left:0;top:.1em;bottom:0;width:2px;background:var(--ac)}
+span[data-b="place"]{display:inline-block}
+
+/* sections */
+.sec{padding-block:clamp(72px,10vw,128px);scroll-margin-top:56px}
+.sec-head{max-width:700px;display:grid;gap:14px;margin-bottom:40px}
+
+/* hero */
+.hero{padding-top:calc(48px + env(safe-area-inset-top,0px) + clamp(36px,6vw,80px));padding-bottom:clamp(48px,8vw,96px)}
+.logo{display:grid;grid-template-columns:repeat(8,1fr);gap:clamp(4px,1.2vw,14px);margin:20px 0 40px;max-width:940px}
+.logo canvas{width:100%;height:auto;aspect-ratio:40/56}
+.hero-grid{display:grid;grid-template-columns:1.1fr 1fr;gap:clamp(28px,5vw,64px);align-items:center}
+.hero-grid>*{min-width:0}
+.pitch{font:600 clamp(22px,2.8vw,30px)/1.25 var(--f-pixel);color:var(--bright);text-wrap:balance;margin-bottom:16px}
+.chips{display:flex;flex-wrap:wrap;gap:8px;list-style:none;padding:0;margin:22px 0 26px}
+.chips li{font:11px/1 var(--f-label);letter-spacing:.04em;padding:8px 10px;border:2px solid var(--fog3);background:var(--fog2)}
+.ctas{display:flex;flex-wrap:wrap;gap:14px}
+.scene{margin:0;--bgc:var(--night)}
+.scene canvas{width:100%;height:auto;aspect-ratio:96/72}
+.cap{font:12px/1.4 var(--f-mono);color:var(--dim);padding:10px 12px}
+@media (max-width:820px){.hero-grid{grid-template-columns:1fr}}
+
+/* rope */
+.rope-grid{display:grid;grid-template-columns:1.25fr 1fr;gap:24px;align-items:start}
+.rope-grid>*{min-width:0}
+.demo{padding:14px;display:grid;gap:12px}
+.demo-stage{overflow:hidden}
+.demo canvas{touch-action:none;cursor:grab;margin:0 auto}
+.demo canvas:active{cursor:grabbing}
+.demo-bar{display:flex;align-items:center;justify-content:space-between;gap:12px;flex-wrap:wrap}
+.readout{font:12px/1.4 var(--f-mono);color:var(--green);font-variant-numeric:tabular-nums}
+.readout[data-s="1"]{color:var(--yellow)}.readout[data-s="2"],.readout[data-s="3"]{color:var(--red)}
+.hint{font-size:14px;color:var(--dim)}
+.states{display:grid;grid-template-columns:1fr 1fr;gap:16px}
+.state{padding:14px;display:grid;gap:6px;align-content:start}
+.swatch{height:8px;background:var(--sc)}
+.range{font:12px/1.3 var(--f-mono);color:var(--dim)}
+.state p:not(.range):not(.drag){font-size:14px}
+.drag{font:11px/1 var(--f-label);color:var(--sc)}
+@media (max-width:900px){.rope-grid{grid-template-columns:1fr}}
+@media (max-width:420px){.states{grid-template-columns:1fr}}
+
+/* fog */
+.game{padding:10px;--bgc:var(--night)}
+.game canvas{width:100%;height:auto;aspect-ratio:320/180;cursor:crosshair}
+.fog-foot{display:grid;grid-template-columns:1fr 1.2fr;gap:24px;margin-top:24px;align-items:start}
+.fog-foot>*{min-width:0}
+.vtable{display:grid;gap:6px}
+.vrow{display:grid;grid-template-columns:1fr auto auto;gap:16px;padding:8px 12px;background:var(--fog2);font-size:14px;font-variant-numeric:tabular-nums}
+.vrow span+span{font-family:var(--f-mono);font-size:13px;color:var(--dim)}
+.vrow.h{background:transparent;font:11px/1 var(--f-label);color:var(--glow-hi);padding-block:4px}
+.vrow.h span+span{font:11px/1 var(--f-label);color:var(--glow-hi)}
+@media (max-width:760px){.fog-foot{grid-template-columns:1fr}}
+
+/* crew */
+.crew-grid{display:grid;grid-template-columns:repeat(4,1fr);gap:16px}
+.crew{padding:16px;display:grid;gap:8px;justify-items:start}
+.sprite-btn{background:var(--night);border:2px solid var(--fog3);padding:8px;cursor:pointer;justify-self:stretch;display:grid;place-items:center}
+.sprite-btn canvas{width:128px;height:128px}
+.anim-name{font:11px/1.2 var(--f-mono);color:var(--dim)}
+.crew p:not(.anim-name){font-size:14px}
+.palette{display:flex;flex-wrap:wrap;align-items:center;gap:6px;margin-top:24px}
+.palette .pl{font:11px/1 var(--f-label);color:var(--glow-hi);margin-right:8px}
+.sw{width:24px;height:24px;border:2px solid var(--ink);cursor:pointer;padding:0}
+.sw[aria-pressed="true"]{outline:2px solid var(--bright);outline-offset:2px}
+.note{font:12px/1.5 var(--f-mono);color:var(--dim);margin-top:14px;max-width:70ch}
+@media (max-width:900px){.crew-grid{grid-template-columns:1fr 1fr}}
+@media (max-width:400px){.sprite-btn canvas{width:96px;height:96px}}
+
+/* levels */
+.lvl-grid{display:grid;grid-template-columns:repeat(3,1fr);gap:16px}
+.lvl{display:grid;align-content:start}
+.lvl canvas{width:100%;height:auto;aspect-ratio:1}
+.lvl-body{padding:14px;display:grid;gap:8px}
+.lvl-meta{display:flex;flex-wrap:wrap;gap:6px 10px;font:12px/1.4 var(--f-mono);color:var(--dim)}
+.diff{font:10px/1 var(--f-label);padding:4px 6px;color:var(--ink)}
+.diff.e{background:var(--green)}.diff.m{background:var(--yellow)}.diff.h{background:var(--red)}.diff.q{background:var(--bright)}
+.lvl p:not(.lvl-meta){font-size:14px}
+.secret{grid-column:1/-1;grid-template-columns:minmax(0,260px) 1fr}
+.secret .lvl-body{align-content:center;padding:20px}
+.lock{font:12px/1.5 var(--f-mono);color:var(--glow-hi)}
+@media (max-width:900px){.lvl-grid{grid-template-columns:1fr 1fr}}
+@media (max-width:560px){.lvl-grid{grid-template-columns:1fr}.secret{grid-template-columns:1fr}}
+
+/* score */
+.score-grid{display:grid;grid-template-columns:1.1fr 1fr;gap:24px;align-items:start}
+.score-grid>*{min-width:0}
+.tiers{display:grid;gap:8px}
+.tier{display:grid;grid-template-columns:72px 1fr;gap:4px 14px;padding:10px 12px;background:var(--fog2);align-items:center}
+.pts{font:600 20px/1 var(--f-pixel);color:var(--bright);font-variant-numeric:tabular-nums;grid-row:span 2}
+.tier .nm{font-size:14px}
+.blocks{display:flex;gap:2px;height:10px}
+.blocks i{width:8px;background:var(--glow-hi)}
+.snap{padding:16px;display:grid;gap:12px}
+.snap canvas{width:100%;height:auto;aspect-ratio:160/44}
+#snapStatus{font-size:15px}
+@media (max-width:860px){.score-grid{grid-template-columns:1fr}}
+
+/* play */
+.ways{display:grid;grid-template-columns:repeat(3,1fr);gap:16px}
+.way{padding:16px;display:grid;gap:8px;align-content:start}
+.way-k{font:11px/1.3 var(--f-label);color:var(--glow-hi)}
+.way p:not(.way-k){font-size:14px}
+.run{margin-top:24px;padding:16px}
+.run-head{display:flex;justify-content:space-between;align-items:center;gap:12px;margin-bottom:10px}
+.run pre{margin:0;overflow-x:auto;background:var(--night);padding:14px;font:13px/1.7 var(--f-mono);color:var(--bright)}
+.ln{display:block}
+@media (max-width:860px){.ways{grid-template-columns:1fr}}
+
+/* footer */
+.foot{padding-block:72px 140px;border-top:2px solid var(--fog3)}
+.foot-in{display:grid;gap:16px;max-width:720px}
+.stats{display:flex;flex-wrap:wrap;gap:8px 24px;font:12px/1.4 var(--f-label);color:var(--dim)}
+.stats b{color:var(--bright);font-weight:400}
+.credits{font:12px/1.5 var(--f-mono);color:var(--dim)}
+@media (prefers-reduced-motion:reduce){.agents,.ropes{display:none}}
+</style>
+</head>
+<body>
+
+<header class="hud">
+  <div class="wrap hud-in">
+    <a class="brand" href="#top"><canvas id="brandCv" width="16" height="16" aria-hidden="true"></canvas><span>FOGBOUND</span><span class="dim">/ build</span></a>
+    <div class="crew-status" id="crewStatus" aria-hidden="true"></div>
+    <div class="prog"><span id="pct">0%</span><span class="bar" id="bar" aria-hidden="true"></span><button class="skip" id="skip" type="button">Skip build</button></div>
+  </div>
+</header>
+<canvas class="ropes" id="ropes" aria-hidden="true"></canvas>
+<div class="agents" id="agents" aria-hidden="true"></div>
+<aside class="log" aria-hidden="true"><div class="log-h"><span>Agent log</span><span>Pods <b id="pods">1</b></span></div><ol id="logList"></ol></aside>
+
+<main>
+<section class="hero" id="top" data-sec="hero">
+  <div class="wrap">
+    <p class="eyebrow" data-b="type">A Godot 4 maze game for 2 to 16 players</p>
+    <h1 class="sr">Fogbound</h1>
+    <div class="logo" aria-hidden="true">
+      <canvas data-b="paint" data-painter="letter" data-ch="F" data-label="F"></canvas>
+      <canvas data-b="paint" data-painter="letter" data-ch="O" data-label="O"></canvas>
+      <canvas data-b="paint" data-painter="letter" data-ch="G" data-label="G"></canvas>
+      <canvas data-b="paint" data-painter="letter" data-ch="B" data-label="B"></canvas>
+      <canvas data-b="paint" data-painter="letter" data-ch="O" data-label="O"></canvas>
+      <canvas data-b="paint" data-painter="letter" data-ch="U" data-label="U"></canvas>
+      <canvas data-b="paint" data-painter="letter" data-ch="N" data-label="N"></canvas>
+      <canvas data-b="paint" data-painter="letter" data-ch="D" data-label="D"></canvas>
+    </div>
+    <div class="hero-grid">
+      <div>
+        <p class="pitch" data-b="type">Nobody can see far, nobody can let go, and one wrong sprint can cut your team in half.</p>
+        <p class="lede" data-b="type">Up to 16 players spawn in a fog-filled room, holding hands on a rope that stretches, pulls and snaps for good. Find the clue fragments, decode the exit at the console, and get out with as much of your team as you can.</p>
+        <ul class="chips">
+          <li data-b="place">Godot 4.3</li><li data-b="place">2 to 16 players</li><li data-b="place">Hotspot multiplayer</li><li data-b="place">Offline with bots</li><li data-b="place">7 levels</li>
+        </ul>
+        <div class="ctas">
+          <span data-b="place" data-label="GitHub button"><a class="btn" href="https://github.com/shlokey755/fogbound">View on GitHub</a></span>
+          <span data-b="place" data-label="how it plays button"><a class="btn ghost" href="#rope">How it plays</a></span>
+        </div>
+      </div>
+      <figure class="scene card" data-b="frame" data-label="lantern scene frame">
+        <canvas id="sceneCv" data-b="paint" data-painter="scene" data-dur="2.6" data-label="lantern scene" role="img" aria-label="Two teammates holding a green rope in a pool of lantern light, surrounded by fog"></canvas>
+        <figcaption class="cap" data-b="type">Wanderer and Tinker, one lantern, one rope.</figcaption>
+      </figure>
+    </div>
+  </div>
+</section>
+
+<section class="sec" id="rope" data-sec="rope">
+  <div class="wrap">
+    <header class="sec-head">
+      <p class="eyebrow" data-b="type">The tether</p>
+      <h2 data-b="type">Don't let go.</h2>
+      <p class="lede" data-b="type">Every teammate holds the next one's hand. The rope is slack up to 3 m, pulls harder the further it stretches, and snaps permanently at 6 m. Wrap it around a wall corner and you get 1.5 seconds of grace before it breaks.</p>
+      <p class="spec" data-b="wipe">spring-damper · k 10 · c 6.3 · rest 3 m · snap 6 m</p>
+    </header>
+    <div class="rope-grid">
+      <div class="demo card" data-b="frame" data-label="tether sandbox frame">
+        <div class="demo-stage" data-b="place" data-label="tether sandbox"><canvas id="demoCv" tabindex="0" aria-label="Tether sandbox. Drag, or use the arrow keys, to lead the Wanderer. The Tinker is pulled along by the rope."></canvas></div>
+        <div class="demo-bar">
+          <p class="readout" id="readout" data-b="wipe" aria-live="polite">ROPE 2.5 m · TENSION 42% · GREEN</p>
+          <span data-b="place" data-label="re-tie button"><button class="btn small" id="retie" type="button" disabled>Re-tie</button></span>
+        </div>
+        <p class="hint" data-b="type">Drag anywhere in the room to lead the Wanderer. Everyone walks at 4 m/s, but the rope can only drag the Tinker at 3.2 m/s. Run straight away and it snaps in about two seconds.</p>
+      </div>
+      <div class="states">
+        <article class="state card" data-b="frame" style="--sc:var(--green)" data-label="green card"><div class="swatch" data-b="wipe"></div><h3 data-b="type">Green</h3><p class="range" data-b="type">0–50% · up to 3.0 m</p><p data-b="type">Slack rope. Everyone moves freely.</p><p class="drag" data-b="type">drag 0×</p></article>
+        <article class="state card" data-b="frame" style="--sc:var(--yellow)" data-label="yellow card"><div class="swatch" data-b="wipe"></div><h3 data-b="type">Yellow</h3><p class="range" data-b="type">50–80% · 3.0–4.8 m</p><p data-b="type">The rope creaks and drags a little.</p><p class="drag" data-b="type">drag 0.25×</p></article>
+        <article class="state card" data-b="frame" style="--sc:var(--red)" data-label="red card"><div class="swatch" data-b="wipe"></div><h3 data-b="type">Red</h3><p class="range" data-b="type">80–99% · 4.8–5.9 m</p><p data-b="type">Trailing players get dragged along the leader's path.</p><p class="drag" data-b="type">drag 0.8×</p></article>
+        <article class="state card" data-b="frame" style="--sc:#a33" data-label="critical card"><div class="swatch" data-b="wipe" style="--sc:var(--crit)"></div><h3 data-b="type">Critical</h3><p class="range" data-b="type">100% · 6.0 m</p><p data-b="type">The link snaps for good and the team splits into pods.</p><p class="drag" data-b="type">snap</p></article>
+      </div>
+    </div>
+  </div>
+</section>
+
+<section class="sec" id="fog" data-sec="fog">
+  <div class="wrap">
+    <header class="sec-head">
+      <p class="eyebrow" data-b="type">Vision</p>
+      <h2 data-b="type">Five metres of sight. In the fog, one and a half.</h2>
+      <p class="lede" data-b="type">Each player in your pod carries a light, and walls block it. In the fog room at the centre of the maze, sight shrinks to 1.5 m, so you read your team by the rope instead of by sight. The rope is always drawn, even in the dark.</p>
+      <p class="spec" data-b="wipe">1 tile = 1 m = 16 px · 320 × 180 viewport</p>
+    </header>
+    <div class="game card" data-b="frame" data-label="game view frame">
+      <canvas id="gameCv" data-b="paint" data-painter="game" data-dur="5" data-label="The Understreets" role="img" aria-label="Top-down view of a pod of three tethered players walking a dark maze, each lighting a small circle around them"></canvas>
+    </div>
+    <div class="fog-foot">
+      <p class="hint" data-b="type">Drawn at 320 × 180, the game's own render size. Point at the view to carry a lantern through the dark.</p>
+      <div class="vtable">
+        <div class="vrow h" data-b="wipe"><span>Who</span><span>Sight</span><span>Pixels</span></div>
+        <div class="vrow" data-b="wipe"><span>Normal</span><span>5.0 m</span><span>80 px</span></div>
+        <div class="vrow" data-b="wipe"><span>In the fog room</span><span>1.5 m</span><span>24 px</span></div>
+        <div class="vrow" data-b="wipe"><span>Carrying a lantern</span><span>3.0 m</span><span>48 px</span></div>
+        <div class="vrow" data-b="wipe"><span>Linked to the carrier</span><span>2.25 m</span><span>36 px</span></div>
+      </div>
+    </div>
+  </div>
+</section>
+
+<section class="sec" id="crew" data-sec="crew">
+  <div class="wrap">
+    <header class="sec-head">
+      <p class="eyebrow" data-b="type">Characters</p>
+      <h2 data-b="type">Four looks, any team colour.</h2>
+      <p class="lede" data-b="type">Each character is a 16 × 16 sprite sheet with idle, walk, pulled and eliminated animations. They are also the four agents building this page. Tap a sprite to step through its animations.</p>
+    </header>
+    <div class="crew-grid">
+      <article class="crew card" data-b="frame" data-label="Wanderer card"><button class="sprite-btn" type="button" data-b="place" data-label="Wanderer sprite" aria-label="Next animation for the Wanderer"><canvas width="16" height="16" data-char="0"></canvas></button><p class="anim-name">walk_down · 4 frames</p><h3 data-b="type">Wanderer</h3><p data-b="type">Hooded cloak in slate blue.</p></article>
+      <article class="crew card" data-b="frame" data-label="Tinker card"><button class="sprite-btn" type="button" data-b="place" data-label="Tinker sprite" aria-label="Next animation for the Tinker"><canvas width="16" height="16" data-char="1"></canvas></button><p class="anim-name">walk_down · 4 frames</p><h3 data-b="type">Tinker</h3><p data-b="type">Cap, goggles and an olive vest.</p></article>
+      <article class="crew card" data-b="frame" data-label="Sprout card"><button class="sprite-btn" type="button" data-b="place" data-label="Sprout sprite" aria-label="Next animation for the Sprout"><canvas width="16" height="16" data-char="2"></canvas></button><p class="anim-name">walk_down · 4 frames</p><h3 data-b="type">Sprout</h3><p data-b="type">Leaf tuft and a tan tunic.</p></article>
+      <article class="crew card" data-b="frame" data-label="Warden card"><button class="sprite-btn" type="button" data-b="place" data-label="Warden sprite" aria-label="Next animation for the Warden"><canvas width="16" height="16" data-char="3"></canvas></button><p class="anim-name">walk_down · 4 frames</p><h3 data-b="type">Warden</h3><p data-b="type">Steel helmet with a red crest.</p></article>
+    </div>
+    <div class="palette" id="palette" data-b="wipe" data-label="team palette"><span class="pl">Team colour</span></div>
+    <p class="note" data-b="type">The scarf is drawn in pure magenta (255, 0, 255) on the sheet, and team_palette.gdshader swaps it for the team colour at runtime.</p>
+  </div>
+</section>
+
+<section class="sec" id="levels" data-sec="levels">
+  <div class="wrap">
+    <header class="sec-head">
+      <p class="eyebrow" data-b="type">Levels</p>
+      <h2 data-b="type">Six mazes, and one you have to earn.</h2>
+      <p class="lede" data-b="type">Each level sets the maze size, fragment count, colour theme and puzzle rooms. The maze itself is carved fresh from the match seed, so every phone on the hotspot builds the same layout without sending it over the network.</p>
+      <p class="spec" data-b="wipe">recursive backtracker · same seed + level = same maze</p>
+    </header>
+    <div class="lvl-grid">
+      <article class="lvl card" data-b="frame" data-label="Antechamber card"><canvas data-b="paint" data-painter="maze" data-lvl="0" data-label="Antechamber maze"></canvas><div class="lvl-body"><div class="lvl-meta" data-b="wipe"><span class="diff e">Easy</span><span>19 × 19</span><span>5 fragments</span></div><h3 data-b="type">The Antechamber</h3><p data-b="type">A small maze for learning the ropes, with short walks back to the console and few fragments to lose track of.</p></div></article>
+      <article class="lvl card" data-b="frame" data-label="Hollow Row card"><canvas data-b="paint" data-painter="maze" data-lvl="1" data-label="Hollow Row maze"></canvas><div class="lvl-body"><div class="lvl-meta" data-b="wipe"><span class="diff e">Easy</span><span>23 × 23</span><span>6 fragments</span></div><h3 data-b="type">Hollow Row</h3><p data-b="type">A bit more room to get turned around in, and still forgiving if your pod splits.</p></div></article>
+      <article class="lvl card" data-b="frame" data-label="Understreets card"><canvas data-b="paint" data-painter="maze" data-lvl="2" data-label="Understreets maze"></canvas><div class="lvl-body"><div class="lvl-meta" data-b="wipe"><span class="diff m">Medium</span><span>31 × 31</span><span>8 fragments</span><span>default</span></div><h3 data-b="type">The Understreets</h3><p data-b="type">The original proving ground. Enough corridors that a snapped link really costs you.</p></div></article>
+      <article class="lvl card" data-b="frame" data-label="Deep Lattice card"><canvas data-b="paint" data-painter="maze" data-lvl="3" data-label="Deep Lattice maze"></canvas><div class="lvl-body"><div class="lvl-meta" data-b="wipe"><span class="diff m">Medium</span><span>37 × 37</span><span>10 fragments</span></div><h3 data-b="type">Deep Lattice</h3><p data-b="type">A wider lattice of loops and dead ends. Expect to split up to cover it.</p></div></article>
+      <article class="lvl card" data-b="frame" data-label="Long Fog card"><canvas data-b="paint" data-painter="maze" data-lvl="4" data-label="Long Fog maze"></canvas><div class="lvl-body"><div class="lvl-meta" data-b="wipe"><span class="diff h">Hard</span><span>45 × 45</span><span>12 fragments</span></div><h3 data-b="type">The Long Fog</h3><p data-b="type">A sprawling maze with a lot of fragments to coordinate. Losing your pod here hurts.</p></div></article>
+      <article class="lvl card" data-b="frame" data-label="Labyrinth card"><canvas data-b="paint" data-painter="maze" data-lvl="5" data-label="Labyrinth maze"></canvas><div class="lvl-body"><div class="lvl-meta" data-b="wipe"><span class="diff h">Hard</span><span>51 × 51</span><span>14 fragments</span></div><h3 data-b="type">The Labyrinth Proper</h3><p data-b="type">The biggest map. A full 16-player team will want to split on purpose, and only on purpose.</p></div></article>
+      <article class="lvl card secret" data-b="frame" data-label="secret level card"><canvas data-b="paint" data-painter="maze" data-lvl="6" data-label="secret maze"></canvas><div class="lvl-body"><div class="lvl-meta" data-b="wipe"><span class="diff q">???</span><span>41 × 41</span><span>16 fragments</span><span>pale floors, dark walls</span></div><h3 data-b="type">???</h3><p data-b="type">A maze built entirely out of dead ends that aren't. Every fragment here was left by someone who already got out.</p><p class="lock" data-b="type">Locked. Escape The Labyrinth Proper with your whole team still holding hands.</p></div></article>
+    </div>
+  </div>
+</section>
+
+<section class="sec" id="score" data-sec="score">
+  <div class="wrap">
+    <header class="sec-head">
+      <p class="eyebrow" data-b="type" data-agent="0">Scoring</p>
+      <h2 data-b="type" data-agent="3">Stay together, score big.</h2>
+      <p class="lede" data-b="type" data-agent="0">Only pods that reach the exit score, and they score by how much of their original team is still holding hands. A whole team is worth 120 times a bare two-player squad.</p>
+    </header>
+    <div class="score-grid">
+      <div class="tiers">
+        <div class="tier" data-b="wipe" data-agent="1"><span class="pts">1,200</span><span class="nm">Complete, unbroken team</span><span class="blocks" data-pts="1200"></span></div>
+        <div class="tier" data-b="wipe" data-agent="1"><span class="pts">500</span><span class="nm">Half team</span><span class="blocks" data-pts="500"></span></div>
+        <div class="tier" data-b="wipe" data-agent="1"><span class="pts">200</span><span class="nm">Half of the half</span><span class="blocks" data-pts="200"></span></div>
+        <div class="tier" data-b="wipe" data-agent="1"><span class="pts">50</span><span class="nm">Further split</span><span class="blocks" data-pts="50"></span></div>
+        <div class="tier" data-b="wipe" data-agent="1"><span class="pts">10</span><span class="nm">Bare-minimum two-player squad</span><span class="blocks" data-pts="10"></span></div>
+      </div>
+      <div class="snap card" data-b="frame" data-agent="2" data-label="snap panel">
+        <p class="eyebrow" data-b="type" data-agent="2">Meanwhile, on this page</p>
+        <canvas id="snapCv" data-b="place" data-agent="2" data-label="chain diagram" role="img" aria-label="The four agents of this page, tethered in a chain"></canvas>
+        <p id="snapStatus" data-b="place" data-agent="2" data-label="team status" aria-live="polite">One team of four, three links intact. If all four reach the exit together, the team scores 1,200.</p>
+      </div>
+    </div>
+  </div>
+</section>
+
+<section class="sec" id="play" data-sec="play">
+  <div class="wrap">
+    <header class="sec-head">
+      <p class="eyebrow" data-b="type">Play it</p>
+      <h2 data-b="type">Three ways in.</h2>
+    </header>
+    <div class="ways">
+      <article class="way card" data-b="frame" data-label="offline card"><p class="way-k" data-b="type">Play offline (bots)</p><h3 data-b="type">Alone, with bots</h3><p data-b="type">You lead the pod and 1 to 7 bot mates follow along the chain. Add up to 3 rival bot pods to race. Easy, Normal or Hard.</p></article>
+      <article class="way card" data-b="frame" data-label="host card"><p class="way-k" data-b="type">Host game</p><h3 data-b="type">Host on a hotspot</h3><p data-b="type">Turn on your phone's hotspot and tap Host game. You pick the level and seed, then press START when everyone is ready.</p></article>
+      <article class="way card" data-b="frame" data-label="join card"><p class="way-k" data-b="type">Join game</p><h3 data-b="type">Join from the list</h3><p data-b="type">Join the host's hotspot in your phone's Wi-Fi settings, then tap Join game. The room shows up on its own. Nobody types an address.</p></article>
+    </div>
+    <div class="run card" data-b="frame" data-label="run block">
+      <div class="run-head"><p class="eyebrow" data-b="type">Run it on your laptop</p><span data-b="place" data-label="copy button"><button class="btn small ghost" id="copyRun" type="button">Copy</button></span></div>
+      <pre><code><span class="ln" data-b="type">git clone https://github.com/shlokey755/fogbound</span><span class="ln" data-b="type">cd fogbound</span><span class="ln" data-b="type">godot --path .</span></code></pre>
+      <p class="note" data-b="type">Needs Godot 4.3. To test hosted play on one machine, open two to four windows with tools/run_instances.sh 2.</p>
+    </div>
+  </div>
+</section>
+</main>
+
+<footer class="foot" data-sec="foot">
+  <div class="wrap foot-in">
+    <p data-b="type">Every element on this page was framed, typed, placed or painted by four tethered cursors, scheduled in parallel as you scroll. Scroll back up and they take it apart.</p>
+    <p class="stats" data-b="wipe"><span>Steps <b id="fSteps">0</b></span><span>Links intact <b id="fLinks">3 of 3</b></span><span>Pods <b id="fPods">1</b></span></p>
+    <p class="credits" data-b="type">Sprites and palette come straight from tools/make_sprites.py, tools/make_icon.py and the level themes in the Fogbound repo.</p>
+    <span data-b="place" data-label="repo button"><a class="btn" href="https://github.com/shlokey755/fogbound">shlokey755/fogbound</a></span>
+  </div>
+</footer>
+<script>
+(()=>{
+const SHEETS=["data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAGAAAACACAYAAAD03Gy6AAAGpElEQVR4nO2dMWgcRxRAv4zLlItYgwnrIIy6A5FSVQhKChECQQI15gqDCXZ9RRqhJoXqpBCkONwEfKQJd5CEK6+8xl0QJj6MwIvYIoVxqUshzWl298/O353d+dHNfyDY290/X/dnb+bu//l/AARWNkwX4ihZ6q/TbGG8twv5UECNEkfJcne/nzs3Gw/JRnSVD4l7xROY8QAAdvf7pacaw1U+NHJPpDLeZXqB3rwZP6x8kl3lQ+Q+dnI02EFvfv7yktSoq3xIlIYgRe/wFD2m4iofCqWhII6S5etXA/Tm3uGpdfhwlQ+eOEqWS1iif9RJ2EU+NNBJGGM0PIaD/glpEq5CJuE8xjmgyAQmTopGw2Mn+XVl9SSqsbt3eAqPP/8Svfl8PgV1T/EptskP/vgWnkYvjPKhUjJimi024ihZbm1t52588+ZvUNeqhiAX+RDJDUEUw1Td4yofIugPMQCAqw/vnBp2lQ8FtAPSbPEVQPJn+RwNV/mQ6Gw44HZHc+un0kk8oA13NLd+X7QeD6j6MebShk/9PkF9QU3fQBvuaG79vslNwrY3sLvfh9l4aP0e39Qdza2fg07iAQDXnk/lFdWPKXDr90mr8YA0W2zMxkMAgNwbVsd1Pv7c+n3RSTzgffYWvfYgetR5PMFVv29Qd7TJc2l7A224o6sMuI7ucHQOOOiflM65upNVPIECt36frOYA9dFXY2iRCUwql5bo8pfpRelvAhOYjYfw+tWgsg3TE2yTb0M/B6UhCACM8QDKshTlcsauU9zZVV9Dz+fTVTtd6OfA+EYwfz4AkAIqVfGAKhnVNgBAXXlX/VxYQ5JXH96tXMtpttjoKppVbFvXu85Y4wH/pB8B4PZjTzV+E+PldVwPI5/FzTrhrnSeyZh7cXTtzy/48f8itruSV9y0Q5ZXB4X/w5d+IRQkP4AZyQ9gRvIDmMl1gM2XYjOiq3yIkJcmCt0gHcAM+kOsKqZKwVU+aCQ/wC+SH8CM5AcwI/kBzEh+ADOSH8CM5AcwI/kBzEh+ADOSH8CM5Acw02o8oA13NLd+37QaD3CFWz8H4o5mxvg7wAVudzS3/jq0Gg+4SZBwXp/Prd8nkh/AjOQHMCP5AcxIfgAzkh/AjOQHMCP5AcxIfoAQNpIfwIzkBzAj+QHMoL4g2T/AH+jXUN3r+POTzdy13tjeqKt8SJACMq71/2X/ADOkDtArTzUZPlzlgyKOkqVpjT91EnaRDw10DnifvcV954TxW3kcm8qHRmlVxC/ZT/AgetS4waqIllAm9wlIs8XG0+jFEqAclx0NdqzfYPQOfJzmYwoU+RCpFQ+grkwDcPPnh0Tr64LEyPWQ/ABmJD+AGckPYEbyA5iR/ABm0NrRsn+APzrZP6CpO5pbPwedxAOK1K3fz63fJ17iAa7uaG79XWKtlqI/gdT6/QDXHtUiTZa3+9TPAToJA7i9AdNESpkAMf0H/RMYDY+96PdN6/EA5Y4+gOZr8TH9B/0Tb/p90mo8QJcvrs8vTqY2+SJ15Zvo58A4BOk5ApvxQ7hML+B8PiUNIaY1+nXc2ViOgg/9vkGHoK2tbbj692KVE3C1tQ2//fgN9A6n1gar6gVRWBlpPl21oWSp5XBc9PuGnKb63Q+/N1LQllu67tOr9N775NNW9HcF2gFFozUxoim/oEkbdWkjv4AVtbQErtfp72mvqewV2wBtzT9F3tBGLXmkDUHII/kBzEh+ADOSH8CM5Acwg7qjR4MdOJ9PYTTYyR1TcZUPCSnYxEypcm7Vhsg2XOVDBA9JfvE9fjex3IurfEhYI2IKFRCpKtZhK5ikysX8H0ODXNTeP6Cp8VTBJTF+ntUQpJeLwXzxp19fAMyra/VUyasOFOPnQQs2Ff3w+mtbUN1FPkRq7x9QhRi3Pp3EA9qIJ4RCqQP0YMbtmv5VzR5SSNBFXhAEQfBGZxExgUYnEbGbNs7012m2eNbkH1x3Ws2Q0do4M3SgdEKBViNiN22UjK+QTiiD/hAzRa+ev7ysbEwZ35JidCadcItxaaLKStHrOdtq8yuadmCIlKqlzMbDJTzBI1h1JmKXDoyj5Ag7n2aLX0kN3CHQSdhlC5A4Ss50o+vHAPZvQ3GUHFn0r1UnkCNiCsokbDGgsQPiKDki6l+bTiAvT6dsAaImYVN60C7IJFyEHBHTtwDpHZ7W3oWCuoeL6RvUulIagppuAaKP/cQtzdFPgWkC1v6HtRl+ACr2DzCcr6y/H0fJWZotnhXdEAp1jTAExYbzqUXuzvEfaTakgPnnp5kAAAAASUVORK5CYII=",
+"data:image/png;base64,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",
+"data:image/png;base64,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",
+"data:image/png;base64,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"];
+
+const RM = matchMedia('(prefers-reduced-motion: reduce)').matches;
+const $ = (s, r = document) => r.querySelector(s), $$ = (s, r = document) => [...r.querySelectorAll(s)];
+const clamp = (v, a = 0, b = 1) => v < a ? a : v > b ? b : v;
+const rgb = a => `rgb(${a[0] | 0},${a[1] | 0},${a[2] | 0})`;
+const f2 = a => a.map(v => Math.round(v * 255));
+const hexA = h => { const n = parseInt(h.slice(1), 16); return [n >> 16 & 255, n >> 8 & 255, n & 255]; };
+const toHex = a => '#' + a.map(v => v.toString(16).padStart(2, '0')).join('');
+const shade = (a, k) => a.map(v => clamp(v + k, 0, 255));
+const esc = s => s.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;');
+const B4 = [[0, 8, 2, 10], [12, 4, 14, 6], [3, 11, 1, 9], [15, 7, 13, 5]];
+const bay = (x, y) => B4[y & 3][x & 3] / 16 - 0.47;
+function rng(seed) { return () => { seed |= 0; seed = seed + 0x6D2B79F5 | 0; let t = Math.imul(seed ^ seed >>> 15, 1 | seed); t = t + Math.imul(t ^ t >>> 7, 61 | t) ^ t; return ((t ^ t >>> 14) >>> 0) / 4294967296; }; }
+
+// palette (from the repo)
+const TEAM = [[.90,.35,.25],[.25,.60,.95],[.35,.80,.40],[.95,.80,.25],[.70,.40,.90],[.25,.85,.85],[.95,.55,.20],[.90,.45,.70],[.60,.75,.25],[.55,.55,.95],[.80,.25,.45],[.20,.55,.45],[.85,.70,.55],[.50,.50,.55],[.95,.95,.95],[.45,.30,.20]].map(c => toHex(f2(c)));
+const AGENTS = [{ name: 'Wanderer', sheet: 0 }, { name: 'Tinker', sheet: 1 }, { name: 'Sprout', sheet: 2 }, { name: 'Warden', sheet: 3 }].map((a, i) => ({ ...a, color: TEAM[i], i }));
+const TCOL = ['#4dd94d', '#e6d933', '#e63333', '#660000'], TSH = ['#2c783e', '#8a8020', '#8a1e1e', '#2a0000'], TNAME = ['GREEN', 'YELLOW', 'RED', 'CRITICAL'];
+const EDGES = [.5, .8, 1];
+function nextState(t, cur) { let s = cur; while (s < 3 && t >= EDGES[s]) s++; while (s > 0 && t < EDGES[s - 1] - .02) s--; return s; }
+const LEVELS = [
+  { w: 19, f: [.30,.26,.21], wl: [.42,.36,.30], seed: 101 }, { w: 23, f: [.18,.24,.18], wl: [.28,.38,.26], seed: 202 },
+  { w: 31, f: [.24,.22,.19], wl: [.35,.38,.44], seed: 303 }, { w: 37, f: [.17,.17,.28], wl: [.30,.30,.48], seed: 404 },
+  { w: 45, f: [.22,.27,.28], wl: [.36,.44,.46], seed: 505 }, { w: 51, f: [.26,.17,.15], wl: [.45,.26,.22], seed: 606 },
+  { w: 41, f: [.52,.52,.56], wl: [.20,.20,.26], seed: 999 }].map(l => ({ ...l, f: f2(l.f), wl: f2(l.wl) }));
+const FLOOR = [61, 56, 48], WALL = [89, 97, 111], NIGHT = [20, 24, 36], FOG = [[34, 40, 58], [46, 54, 76], [62, 72, 98]];
+
+// sprites
+const ANIM = { idle_down: [0, 2], walk_down: [1, 4], idle_up: [2, 2], walk_up: [3, 4], idle_side: [4, 2], walk_side: [5, 4], pulled: [6, 2], eliminated: [7, 3] };
+const IMGS = SHEETS.map(src => { const i = new Image(); i.src = src; return i; });
+const sheetCache = new Map();
+function sheet(idx, col) {
+  const key = idx + col; let c = sheetCache.get(key); if (c) return c;
+  c = document.createElement('canvas'); c.width = 96; c.height = 128; const g = c.getContext('2d');
+  g.drawImage(IMGS[idx], 0, 0); const d = g.getImageData(0, 0, 96, 128), p = d.data, [r, gg, b] = hexA(col);
+  for (let i = 0; i < p.length; i += 4) {
+    if (!p[i + 3]) continue;
+    if (p[i] > 235 && p[i + 1] < 25 && p[i + 2] > 235) { p[i] = r; p[i + 1] = gg; p[i + 2] = b; }
+    else if (p[i] > 165 && p[i] < 195 && p[i + 1] < 25 && p[i + 2] > 165 && p[i + 2] < 195) { p[i] = r * .7; p[i + 1] = gg * .7; p[i + 2] = b * .7; }
+  }
+  g.putImageData(d, 0, 0); sheetCache.set(key, c); return c;
+}
+function spr(g, idx, col, anim, f, x, y, flip) {
+  const s = sheet(idx, col), [row, n] = ANIM[anim], fr = Math.min(f, 99) % n; x = Math.round(x); y = Math.round(y);
+  if (flip) { g.save(); g.translate(x + 16, y); g.scale(-1, 1); g.drawImage(s, fr * 16, row * 16, 16, 16, 0, 0, 16, 16); g.restore(); }
+  else g.drawImage(s, fr * 16, row * 16, 16, 16, x, y, 16, 16);
+}
+// pixel rope on a quadratic curve
+function ropePix(g, ax, ay, bx, by, sag, col, sh, jit = 0) {
+  const mx = (ax + bx) / 2, my = (ay + by) / 2 + sag, n = Math.max(2, Math.ceil((Math.hypot(bx - ax, by - ay) + Math.abs(sag)) * 1.3)), pts = [];
+  let lx = 1e9, ly = 1e9;
+  for (let i = 0; i <= n; i++) {
+    const t = i / n, u = 1 - t; let x = u * u * ax + 2 * u * t * mx + t * t * bx, y = u * u * ay + 2 * u * t * my + t * t * by;
+    if (jit) { x += (Math.random() - .5) * jit; y += (Math.random() - .5) * jit; }
+    x = Math.round(x); y = Math.round(y); if (x === lx && y === ly) continue; lx = x; ly = y; pts.push(x, y);
+  }
+  if (sh) { g.fillStyle = sh; for (let i = 0; i < pts.length; i += 2) g.fillRect(pts[i], pts[i + 1] + 1, 1, 1); }
+  g.fillStyle = col; for (let i = 0; i < pts.length; i += 2) g.fillRect(pts[i], pts[i + 1], 1, 1);
+}
+function dotRing(g, cx, cy, r, col, gap = 6) { g.fillStyle = col; const n = Math.max(8, Math.round(2 * Math.PI * r / gap)); for (let i = 0; i < n; i++) { const a = i / n * Math.PI * 2; g.fillRect(Math.round(cx + Math.cos(a) * r), Math.round(cy + Math.sin(a) * r), 1, 1); } }
+// 16px tiles
+function floorTile(g, x, y, R, base = FLOOR) {
+  g.fillStyle = rgb(base); g.fillRect(x, y, 16, 16);
+  g.fillStyle = rgb(shade(base, -6)); g.fillRect(x, y + 15, 16, 1); g.fillRect(x + 15, y, 1, 16);
+  for (let k = 0; k < 5; k++) { g.fillStyle = rgb(shade(base, R() < .5 ? -10 : 9)); g.fillRect(x + (R() * 15 | 0), y + (R() * 15 | 0), 1, 1); }
+}
+function wallTile(g, x, y, R, base = WALL, face = true) {
+  g.fillStyle = rgb(base); g.fillRect(x, y, 16, 16);
+  g.fillStyle = rgb(shade(base, 18)); g.fillRect(x, y, 16, 2);
+  g.fillStyle = rgb(shade(base, -12)); g.fillRect(x, y + 6, 16, 1); g.fillRect(x + (R() < .5 ? 5 : 10), y + 2, 1, 4);
+  if (face) { g.fillStyle = rgb(shade(base, -26)); g.fillRect(x, y + 11, 16, 5); g.fillStyle = '#181420'; g.fillRect(x, y + 15, 16, 1); }
+}
+// particles
+function burst(list, x, y, n, cols, sp = 60) { for (let i = 0; i < n; i++) { const a = Math.random() * Math.PI * 2, v = sp * (.4 + Math.random()); list.push({ x, y, vx: Math.cos(a) * v, vy: Math.sin(a) * v - sp * .5, life: .7 + Math.random() * .5, c: cols[i % cols.length] }); } }
+function stepParts(list, g, dt, grav = 140) { for (let i = list.length - 1; i >= 0; i--) { const p = list[i]; p.life -= dt; if (p.life <= 0) { list.splice(i, 1); continue; } p.vy += grav * dt; p.x += p.vx * dt; p.y += p.vy * dt; g.fillStyle = p.c; g.fillRect(Math.round(p.x), Math.round(p.y), 1, 1); } }
+
+// maze: recursive backtracker with a central fog room, as in maze_generator.gd
+function makeMaze(w, seed, room) {
+  const R = rng(seed), h = w, g = new Uint8Array(w * h), order = [], cx = w >> 1, cy = h >> 1, rh = room >> 1;
+  const inRoom = (x, y) => Math.abs(x - cx) <= rh && Math.abs(y - cy) <= rh;
+  const u0 = []; for (let y = cy - rh; y <= cy + rh; y++) for (let x = cx - rh; x <= cx + rh; x++) { g[y * w + x] = 2; u0.push(y * w + x); }
+  order.push(u0);
+  const vis = new Uint8Array(w * h), sx = cx - rh - 1 | 1, sy = cy | 1, st = [[sx, sy]];
+  vis[sy * w + sx] = 1; g[sy * w + sx] = 1; order.push([sy * w + sx]);
+  while (st.length) {
+    const [x, y] = st[st.length - 1], nb = [];
+    for (const [dx, dy] of [[2, 0], [-2, 0], [0, 2], [0, -2]]) { const nx = x + dx, ny = y + dy; if (nx > 0 && ny > 0 && nx < w - 1 && ny < h - 1 && !vis[ny * w + nx] && !inRoom(nx, ny)) nb.push([nx, ny, dx, dy]); }
+    if (!nb.length) { st.pop(); continue; }
+    const [nx, ny, dx, dy] = nb[R() * nb.length | 0], bi = (y + dy / 2) * w + (x + dx / 2), ni = ny * w + nx;
+    vis[ni] = 1; if (!g[bi]) g[bi] = 1; g[ni] = 1; order.push([bi, ni]); st.push([nx, ny]);
+  }
+  for (let k = 0, n = w * h / 70 | 0; k < n; k++) { const x = 1 + (R() * (w - 2) | 0), y = 1 + (R() * (h - 2) | 0), i = y * w + x; if (!g[i] && ((x & 1) !== (y & 1))) { g[i] = 1; order.push([i]); } }
+  const ex = (w - 1); g[w + ex] = 3; order[order.length - 1].push(w + ex);
+  return { w, h, g, order, cx, cy, rh, R };
+}
+
+// painters: every paint step drives one of these
+const painters = new Map();
+const FONT = {
+  F: ['#####', '#....', '#....', '####.', '#....', '#....', '#....'], O: ['.###.', '#...#', '#...#', '#...#', '#...#', '#...#', '.###.'],
+  G: ['.###.', '#...#', '#....', '#.###', '#...#', '#...#', '.###.'], B: ['####.', '#...#', '#...#', '####.', '#...#', '#...#', '####.'],
+  U: ['#...#', '#...#', '#...#', '#...#', '#...#', '#...#', '.###.'], N: ['#...#', '##..#', '#.#.#', '#..##', '#...#', '#...#', '#...#'],
+  D: ['####.', '#...#', '#...#', '#...#', '#...#', '#...#', '####.']
+};
+class LetterPainter {
+  constructor(c) {
+    this.c = c; c.width = 40; c.height = 56; this.g = c.getContext('2d'); this.cells = [];
+    FONT[c.dataset.ch].forEach((row, y) => [...row].forEach((v, x) => { if (v === '#') this.cells.push([x, y]); }));
+    this.N = this.cells.length; this.n = -1; this.set(0);
+  }
+  tile(x, y) {
+    const g = this.g; g.fillStyle = rgb(WALL); g.fillRect(x, y, 8, 8);
+    g.fillStyle = rgb(shade(WALL, 22)); g.fillRect(x, y, 8, 1);
+    g.fillStyle = rgb(shade(WALL, -14)); g.fillRect(x, y + 3, 8, 1); g.fillRect(x + ((x + y) % 16 ? 2 : 5), y + 1, 1, 2);
+    g.fillStyle = rgb(shade(WALL, -28)); g.fillRect(x, y + 6, 8, 2);
+  }
+  set(n) {
+    if (n === this.n) return; this.n = n; const g = this.g; g.clearRect(0, 0, 40, 56);
+    g.fillStyle = '#2e364c'; for (let y = 0; y < 7; y++) for (let x = 0; x < 5; x++) g.fillRect(x * 8 + 3, y * 8 + 3, 2, 2);
+    this.cells.forEach(([x, y], i) => {
+      if (i < n) this.tile(x * 8, y * 8);
+      else { g.fillStyle = '#3e4862'; g.fillRect(x * 8, y * 8, 2, 1); g.fillRect(x * 8, y * 8, 1, 2); g.fillRect(x * 8 + 6, y * 8 + 7, 2, 1); g.fillRect(x * 8 + 7, y * 8 + 6, 1, 2); }
+    });
+  }
+  point(n) { const [x, y] = this.cells[clamp(n - 1, 0, this.N - 1)]; return [x * 8 + 8, y * 8 + 8]; }
+}
+class MazePainter {
+  constructor(c) {
+    this.c = c; this.L = LEVELS[+c.dataset.lvl]; const w = this.L.w;
+    this.m = makeMaze(w, this.L.seed, w > 40 ? 7 : 5); this.T = 4; c.width = c.height = w * 4; this.g = c.getContext('2d');
+    this.N = this.m.order.length; this.drawn = -1; this.set(0);
+  }
+  cell(i, fin) {
+    const { g, T, L, m } = this, x = i % m.w, y = i / m.w | 0, v = m.g[i];
+    if (!v) {
+      g.fillStyle = rgb(fin ? L.wl : shade(L.wl, -34)); g.fillRect(x * T, y * T, T, T);
+      if (fin) { g.fillStyle = rgb(shade(L.wl, 20)); g.fillRect(x * T, y * T, T, 1); if (y + 1 < m.h && m.g[i + m.w]) { g.fillStyle = rgb(shade(L.wl, -30)); g.fillRect(x * T, y * T + T - 1, T, 1); } }
+    } else if (v === 2) { g.fillStyle = rgb(shade(L.f, 16)); g.fillRect(x * T, y * T, T, T); g.fillStyle = rgb(shade(L.f, 30)); if ((x + y) % 3 === 0) g.fillRect(x * T + 1, y * T + 1, 1, 1); }
+    else if (v === 3) { g.fillStyle = '#4de666'; g.fillRect(x * T, y * T, T, T); }
+    else { g.fillStyle = rgb(L.f); g.fillRect(x * T, y * T, T, T); if ((x * 7 + y * 3) % 5 === 0) { g.fillStyle = rgb(shade(L.f, -8)); g.fillRect(x * T + 2, y * T + 1, 1, 1); } }
+  }
+  set(n) {
+    if (n === this.drawn) return; const { g, m } = this;
+    if (n < this.drawn || this.drawn < 0) { for (let i = 0; i < m.w * m.h; i++) if (!m.g[i] || true) { const v = m.g[i]; m.g[i] = 0; this.cell(i, false); m.g[i] = v; } this.drawn = 0; }
+    for (let k = this.drawn; k < n; k++) for (const i of m.order[k]) this.cell(i, false);
+    this.drawn = n;
+    if (n >= this.N) { for (let i = 0; i < m.w * m.h; i++) this.cell(i, true); const c = m.cy * m.w + m.cx, T = this.T; g.fillStyle = '#9966e6'; g.fillRect(m.cx * T - 2, m.cy * T - 2, T + 4, T + 4); g.fillStyle = '#181420'; g.fillRect(m.cx * T, m.cy * T, T, T); void c; }
+  }
+  point(n) { const u = this.m.order[clamp(n - 1, 0, this.N - 1)], i = u[u.length - 1]; return [(i % this.m.w) * 4 + 2, (i / this.m.w | 0) * 4 + 2]; }
+}
+
+// hero scene: make_icon.py's lantern-in-the-fog, brought to life
+class Scene {
+  constructor(c) { this.c = c; c.width = 96; c.height = 72; this.g = c.getContext('2d'); this.img = this.g.createImageData(96, 72); this.N = 24; this.n = 0; this.t = 0; this.dirty = true; }
+  set(n) { if (n !== this.n) { this.n = n; this.dirty = true; } }
+  point(n) { return [n % 2 ? 88 : 8, Math.min(71, n * 3 + 1)]; }
+  tick(t) { this.t = t; this.draw(); }
+  draw() {
+    const W = 96, H = 72, p = this.img.data, t = this.t, GLOW = [[176, 150, 92], [132, 112, 72], [92, 82, 64], [58, 58, 70]], edges = [12, 21, 30, 39];
+    for (let y = 0; y < H; y++) for (let x = 0; x < W; x++) {
+      const d2 = [[0, 2], [3, 1]][y & 1][x & 1] / 4 - .375;
+      const wave = Math.sin(x / 7 + y / 5 + t * .5) * 2 + Math.sin(x / 3 - y / 9 - t * .35);
+      const idx = Math.floor((H - y) / H * 3.2 + wave * .35 + d2) - 1; let c = idx >= 0 ? FOG[Math.min(idx, 2)] : NIGHT;
+      const d = Math.hypot(x - 48, (y - 44) * 1.15) + d2 * 3;
+      for (let i = 0; i < 4; i++) if (d < edges[i] + Math.sin(t * 2.2) * .6) { c = [(c[0] + GLOW[i][0] * 2) / 3, (c[1] + GLOW[i][1] * 2) / 3, (c[2] + GLOW[i][2] * 2) / 3]; break; }
+      const o = (y * W + x) * 4; p[o] = c[0]; p[o + 1] = c[1]; p[o + 2] = c[2]; p[o + 3] = 255;
+    }
+    const g = this.g; g.putImageData(this.img, 0, 0);
+    const fr = Math.floor(t * 2.4), team = TEAM[0];
+    spr(g, 0, team, 'idle_down', fr, 24, 30); spr(g, 1, team, 'idle_down', fr + 1, 56, 30);
+    for (let x = 37; x <= 58; x++) { const s = Math.round(3 * Math.sin(Math.PI * (x - 37) / 21) + Math.sin(t * 1.5) * .4); g.fillStyle = '#2c783e'; g.fillRect(x, 42 + s, 1, 1); g.fillStyle = '#60e876'; g.fillRect(x, 41 + s, 1, 1); }
+    const ry = this.n >= this.N ? H : this.n * 3;
+    if (ry < H) { g.fillStyle = rgb(NIGHT); g.fillRect(0, ry, W, H - ry); g.fillStyle = '#2e364c'; for (let y = Math.ceil(ry / 6) * 6; y < H; y += 6) for (let x = 0; x < W; x += 6) g.fillRect(x, y, 1, 1); g.fillStyle = '#d9bd7c'; if (ry > 0) g.fillRect(0, ry, W, 1); }
+  }
+}
+
+// game view: 320x180, The Understreets palette, fog room, pod of three, wall-blocked light
+class GameView {
+  constructor(c) {
+    this.c = c; c.width = 320; c.height = 180; this.g = c.getContext('2d');
+    const m = this.m = makeMaze(31, 20261129, 7); const R = rng(7);
+    this.map = document.createElement('canvas'); this.map.width = this.map.height = 496; const mg = this.map.getContext('2d');
+    for (let y = 0; y < 31; y++) for (let x = 0; x < 31; x++) {
+      const v = m.g[y * 31 + x];
+      if (!v) wallTile(mg, x * 16, y * 16, R, WALL, y < 30 && m.g[(y + 1) * 31 + x] > 0);
+      else floorTile(mg, x * 16, y * 16, R, v === 2 ? [58, 58, 68] : FLOOR);
+      if (v === 3) { mg.fillStyle = '#181420'; mg.fillRect(x * 16 + 1, y * 16 + 1, 14, 14); mg.fillStyle = '#4de666'; mg.fillRect(x * 16 + 2, y * 16 + 2, 12, 12); mg.fillStyle = '#1d5a28'; mg.fillRect(x * 16 + 5, y * 16 + 4, 6, 10); }
+    }
+    const cx = m.cx * 16, cy = m.cy * 16; mg.fillStyle = '#181420'; mg.fillRect(cx - 1, cy - 1, 18, 18); mg.fillStyle = '#9966e6'; mg.fillRect(cx, cy, 16, 16); mg.fillStyle = '#c9b3f2'; mg.fillRect(cx + 3, cy + 3, 10, 6); mg.fillStyle = '#5c3d99'; mg.fillRect(cx + 2, cy + 11, 12, 3);
+    const floors = []; for (let i = 0; i < 961; i++) { const x = i % 31, y = i / 31 | 0; if (m.g[i] === 1 && (x & 1) && (y & 1) && (Math.abs(x - 15) > 5 || Math.abs(y - 15) > 5)) floors.push([x, y]); }
+    this.clues = []; for (let k = 0; k < 6; k++) { const f = floors[R() * floors.length | 0]; this.clues.push(f); const x = f[0] * 16, y = f[1] * 16; mg.fillStyle = '#181420'; mg.fillRect(x + 4, y + 3, 8, 11); mg.fillStyle = '#66bff2'; mg.fillRect(x + 5, y + 4, 6, 9); mg.fillStyle = '#2a5a7a'; mg.fillRect(x + 7, y + 6, 2, 1); mg.fillRect(x + 6, y + 8, 4, 1); mg.fillRect(x + 7, y + 10, 2, 1); }
+    this.targets = [this.clues[0], [15, 15], this.clues[1], this.clues[2], [15, 15], [29, 1], this.clues[3], [15, 15], this.clues[4], this.clues[5], [15, 15]]; this.ti = 0;
+    this.cam = { x: cx + 8 - 160, y: cy + 8 - 90 };
+    const tx0 = Math.floor(this.cam.x / 16), ty0 = Math.floor(this.cam.y / 16), tx1 = Math.floor((this.cam.x + 319) / 16), ty1 = Math.floor((this.cam.y + 179) / 16);
+    this.bt = []; for (let y = ty0; y <= ty1; y++) { const row = []; for (let x = tx0; x <= tx1; x++) row.push([x, y]); if ((y - ty0) & 1) row.reverse(); this.bt.push(...row); }
+    this.N = this.bt.length; this.n = 0; this.dirty = true;
+    this.pod = [0, 1, 2].map(i => ({ x: cx + 8 - i * 12, y: cy + 12, r: 24, dir: 'down', flip: false, mv: 0 })); this.trail = [{ x: this.pod[0].x, y: this.pod[0].y }]; this.path = []; this.states = [0, 0];
+    this.ov = document.createElement('canvas'); this.ov.width = 160; this.ov.height = 90; this.og = this.ov.getContext('2d'); this.oi = this.og.createImageData(160, 90); this.lv = new Uint8Array(160 * 90);
+    this.ptr = null; this.t = 0;
+    c.addEventListener('pointermove', e => { const r = c.getBoundingClientRect(); this.ptr = { x: (e.clientX - r.left) / r.width * 320, y: (e.clientY - r.top) / r.height * 180 }; });
+    c.addEventListener('pointerleave', () => this.ptr = null);
+  }
+  set(n) { if (n !== this.n) { this.n = n; this.dirty = true; } }
+  point(n) { const [x, y] = this.bt[clamp(n - 1, 0, this.N - 1)]; return [x * 16 + 8 - this.cam.x, y * 16 + 8 - this.cam.y]; }
+  solid(x, y) { const tx = x >> 4, ty = y >> 4; return tx < 0 || ty < 0 || tx > 30 || ty > 30 || this.m.g[ty * 31 + tx] === 0; }
+  bfs(sx, sy, tx, ty) {
+    const g = this.m.g, prev = new Int32Array(961).fill(-1), q = [sy * 31 + sx]; prev[q[0]] = q[0];
+    for (let h = 0; h < q.length; h++) { const i = q[h]; if (i === ty * 31 + tx) break; const x = i % 31, y = i / 31 | 0; for (const [dx, dy] of [[1, 0], [-1, 0], [0, 1], [0, -1]]) { const nx = x + dx, ny = y + dy, ni = ny * 31 + nx; if (nx >= 0 && ny >= 0 && nx < 31 && ny < 31 && g[ni] && prev[ni] < 0) { prev[ni] = i; q.push(ni); } } }
+    const out = []; let i = ty * 31 + tx; if (prev[i] < 0) return out; while (i !== prev[i]) { out.push([(i % 31) * 16 + 8, (i / 31 | 0) * 16 + 12]); i = prev[i]; } return out.reverse();
+  }
+  inRoom(p) { return Math.abs((p.x >> 4) - 15) <= 3 && Math.abs((p.y >> 4) - 15) <= 3; }
+  sim(dt) {
+    const L = this.pod[0];
+    if (!this.path.length) { const tg = this.targets[this.ti++ % this.targets.length]; this.path = this.bfs(L.x >> 4, L.y >> 4, tg[0], tg[1]); }
+    let mv = 40 * dt; const ox = L.x, oy = L.y;
+    while (mv > 0 && this.path.length) { const [px, py] = this.path[0], dx = px - L.x, dy = py - L.y, d = Math.hypot(dx, dy); if (d <= mv) { L.x = px; L.y = py; mv -= d; this.path.shift(); } else { L.x += dx / d * mv; L.y += dy / d * mv; mv = 0; } }
+    const vx = L.x - ox, vy = L.y - oy; L.mv = Math.hypot(vx, vy) / dt; if (L.mv > 1) { if (Math.abs(vx) > Math.abs(vy)) { L.dir = 'side'; L.flip = vx < 0; } else L.dir = vy < 0 ? 'up' : 'down'; }
+    const last = this.trail[0]; if (Math.hypot(L.x - last.x, L.y - last.y) >= 1) { this.trail.unshift({ x: L.x, y: L.y }); if (this.trail.length > 120) this.trail.pop(); }
+    for (let k = 1; k < 3; k++) {
+      const P = this.pod[k], want = k * 22; let acc = 0, q = this.trail[this.trail.length - 1];
+      for (let i = 1; i < this.trail.length; i++) { const a = this.trail[i - 1], b = this.trail[i], s = Math.hypot(b.x - a.x, b.y - a.y); if (acc + s >= want) { const f = (want - acc) / (s || 1); q = { x: a.x + (b.x - a.x) * f, y: a.y + (b.y - a.y) * f }; break; } acc += s; }
+      const vx2 = q.x - P.x, vy2 = q.y - P.y; P.mv = Math.hypot(vx2, vy2) / dt; if (P.mv > 1) { if (Math.abs(vx2) > Math.abs(vy2)) { P.dir = 'side'; P.flip = vx2 < 0; } else P.dir = vy2 < 0 ? 'up' : 'down'; } P.x = q.x; P.y = q.y;
+    }
+    for (const P of this.pod) { const want = this.inRoom(P) ? 24 : 80; P.r += clamp(want - P.r, -140 * dt, 140 * dt); }
+    this.cam.x += (clamp(L.x - 160, 0, 176) - this.cam.x) * clamp(dt * 3); this.cam.y += (clamp(L.y - 96, 0, 316) - this.cam.y) * clamp(dt * 3);
+  }
+  light(lx, ly, r) {
+    const cam = this.cam, lv = this.lv, bx0 = Math.max(0, Math.floor((lx - r - cam.x) / 2)), bx1 = Math.min(159, Math.ceil((lx + r - cam.x) / 2)), by0 = Math.max(0, Math.floor((ly - r - cam.y) / 2)), by1 = Math.min(89, Math.ceil((ly + r - cam.y) / 2));
+    for (let by = by0; by <= by1; by++) for (let bx = bx0; bx <= bx1; bx++) {
+      const wx = cam.x + bx * 2 + 1, wy = cam.y + by * 2 + 1, d = Math.hypot(wx - lx, wy - ly), v = d / r + bay(bx, by) * .2; if (v >= 1) continue;
+      const band = v < .55 ? 0 : v < .8 ? 1 : 2, i = by * 160 + bx; if (band >= lv[i]) continue;
+      let occ = false; const n = Math.floor((d - 7) / 4); for (let s = 1; s <= n; s++) { if (this.solid(lx + (wx - lx) * s * 4 / d, ly + (wy - ly) * s * 4 / d)) { occ = true; break; } }
+      if (!occ) lv[i] = band;
+    }
+  }
+  tick(t, dt) {
+    this.t = t; const g = this.g, built = this.n >= this.N;
+    if (!built) {
+      if (!this.dirty) return; this.dirty = false; g.fillStyle = rgb(NIGHT); g.fillRect(0, 0, 320, 180); g.fillStyle = '#2e364c';
+      for (let y = 0; y < 180; y += 16) for (let x = 0; x < 320; x += 16) g.fillRect(x - (this.cam.x % 16), y - (this.cam.y % 16), 1, 1);
+      for (let k = 0; k < this.n; k++) { const [x, y] = this.bt[k]; g.drawImage(this.map, x * 16, y * 16, 16, 16, x * 16 - this.cam.x, y * 16 - this.cam.y, 16, 16); }
+      return;
+    }
+    if (!RM) this.sim(dt);
+    const cx = Math.round(this.cam.x), cy = Math.round(this.cam.y); g.drawImage(this.map, cx, cy, 320, 180, 0, 0, 320, 180);
+    const fr = Math.floor(t * 8), pod = this.pod, team = TEAM[0];
+    [...pod].sort((a, b) => a.y - b.y).forEach(P => { const k = pod.indexOf(P); const anim = (P.mv > 4 ? 'walk_' : 'idle_') + P.dir; spr(g, k, team, anim, P.mv > 4 ? fr : fr >> 2, P.x - 8 - cx, P.y - 15 - cy, P.flip); });
+    this.lv.fill(3); for (const P of pod) this.light(P.x, P.y - 6, P.r);
+    if (this.ptr) this.light(this.ptr.x + cx, this.ptr.y + cy, 48);
+    const d = this.oi.data, lv = this.lv, A = [0, 110, 185, 238];
+    for (let i = 0; i < 14400; i++) {
+      const bx = i % 160, by = i / 160 | 0, wx = cx + bx * 2, wy = cy + by * 2, o = i * 4, l = lv[i];
+      const room = Math.abs((wx >> 4) - 15) <= 3 && Math.abs((wy >> 4) - 15) <= 3;
+      if (room && l < 3 && (Math.sin(wx * .09 + t * .8) + Math.sin(wy * .13 - t * .5) + Math.sin((wx + wy) * .05 + t * .3)) * .18 + .5 + bay(bx, by) * .5 > .62) { d[o] = 150; d[o + 1] = 160; d[o + 2] = 190; d[o + 3] = 70 + l * 55; }
+      else { d[o] = 8; d[o + 1] = 8; d[o + 2] = 13; d[o + 3] = A[l]; }
+    }
+    this.og.putImageData(this.oi, 0, 0); g.imageSmoothingEnabled = false; g.drawImage(this.ov, 0, 0, 320, 180);
+    for (let k = 0; k < 2; k++) { const a = pod[k], b = pod[k + 1], dd = Math.hypot(b.x - a.x, b.y - a.y); this.states[k] = nextState(dd / 96, this.states[k]); const sag = dd < 48 ? Math.sqrt(48 * 48 - dd * dd) * .18 : 0; ropePix(g, a.x - cx, a.y - 7 - cy, b.x - cx, b.y - 7 - cy, sag, TCOL[this.states[k]], TSH[this.states[k]]); }
+    if (this.ptr) { g.fillStyle = '#fff5d9'; g.fillRect(Math.round(this.ptr.x) - 1, Math.round(this.ptr.y) - 1, 3, 3); g.fillStyle = '#b0965c'; g.fillRect(Math.round(this.ptr.x), Math.round(this.ptr.y), 1, 1); }
+  }
+}
+
+// tether sandbox: the real constants from game_state.gd, follower-only pull
+class Demo {
+  constructor(c, out, btn) {
+    this.c = c; this.g = c.getContext('2d'); this.out = out; this.btn = btn; this.H = 112; this.parts = []; this.keys = {}; this.drag = false; this.ptr = null;
+    this.auto = !RM; this.lastInput = -1e9; this.t = 0; this.outT = 0; this.resize(); this.reset();
+    c.addEventListener('pointerdown', e => { this.drag = true; this.auto = false; try { c.setPointerCapture(e.pointerId); } catch (_) { } this.ptr = this.toGame(e); this.lastInput = performance.now(); });
+    c.addEventListener('pointermove', e => { if (this.drag) { this.ptr = this.toGame(e); this.lastInput = performance.now(); } });
+    const up = () => { this.drag = false; this.ptr = null; }; c.addEventListener('pointerup', up); c.addEventListener('pointercancel', up);
+    const KEYS = ['arrowup', 'arrowdown', 'arrowleft', 'arrowright', 'w', 'a', 's', 'd'];
+    c.addEventListener('keydown', e => { const k = e.key.toLowerCase(); if (KEYS.includes(k)) { this.keys[k] = true; this.auto = false; this.lastInput = performance.now(); e.preventDefault(); } });
+    c.addEventListener('keyup', e => { this.keys[e.key.toLowerCase()] = false; });
+    c.addEventListener('blur', () => { this.keys = {}; });
+    btn.addEventListener('click', () => { this.reset(); this.lastInput = performance.now(); });
+  }
+  toGame(e) { const r = this.c.getBoundingClientRect(); return { x: (e.clientX - r.left) / r.width * this.W, y: (e.clientY - r.top) / r.height * this.H }; }
+  resize() {
+    const cw = this.c.parentElement.clientWidth || 600; this.scale = cw >= 520 ? 3 : 2; this.W = Math.max(150, Math.floor(cw / this.scale));
+    this.c.width = this.W; this.c.height = this.H; this.c.style.width = this.W * this.scale + 'px'; this.c.style.height = this.H * this.scale + 'px';
+    const b = this.bg = document.createElement('canvas'); b.width = this.W; b.height = this.H; const g = b.getContext('2d'), R = rng(42);
+    for (let y = 0; y < this.H; y += 16) for (let x = 0; x < this.W; x += 16) { const wall = y < 16 || y >= this.H - 16 || x < 16 || x >= this.W - 16; wall ? wallTile(g, x, y, R, WALL, y < 16) : floorTile(g, x, y, R); }
+    if (this.L) { this.bounds(this.L); this.bounds(this.F); }
+  }
+  bounds(p) { p.x = clamp(p.x, 24, this.W - 24); p.y = clamp(p.y, 30, this.H - 18); }
+  reset() { const cy = this.H / 2 + 6; this.L = { x: this.W / 2 + 22, y: cy, dir: 'side', flip: false, sp: 0 }; this.F = { x: this.W / 2 - 22, y: cy, vx: 0, vy: 0 }; this.alive = true; this.state = 0; this.prevD = 44; this.d = 44; this.deadT = 0; this.btn.disabled = true; }
+  step(dt, now) {
+    this.t += dt; if (!this.alive) { this.deadT += dt; if (this.auto && this.deadT > 2.5) this.reset(); return; }
+    const L = this.L, F = this.F; let tx = null, ty = null;
+    if (this.drag && this.ptr) { tx = this.ptr.x; ty = this.ptr.y; }
+    else {
+      const k = this.keys, kx = (k.arrowright || k.d ? 1 : 0) - (k.arrowleft || k.a ? 1 : 0), ky = (k.arrowdown || k.s ? 1 : 0) - (k.arrowup || k.w ? 1 : 0);
+      if (kx || ky) { const m = Math.hypot(kx, ky); tx = L.x + kx / m * 100; ty = L.y + ky / m * 100; }
+      else { if (!this.auto && !RM && now - this.lastInput > 9000) this.auto = true; if (this.auto) { const A = Math.min(this.W * .34, 110), B = 14, w = 32 / Math.hypot(A, 2 * B); tx = this.W / 2 + A * Math.sin(this.t * w); ty = this.H / 2 + 6 + B * Math.sin(2 * this.t * w); } }
+    }
+    const ox = L.x, oy = L.y;
+    if (tx !== null) { const dx = tx - L.x, dy = ty - L.y, d = Math.hypot(dx, dy), m = Math.min(d, 64 * dt); if (d > .01) { L.x += dx / d * m; L.y += dy / d * m; } }
+    this.bounds(L); const vx = (L.x - ox) / dt, vy = (L.y - oy) / dt; L.sp = Math.hypot(vx, vy);
+    if (L.sp > 4) { if (Math.abs(vx) > Math.abs(vy)) { L.dir = 'side'; L.flip = vx < 0; } else L.dir = vy < 0 ? 'up' : 'down'; }
+    const dx = L.x - F.x, dy = L.y - F.y, d = Math.hypot(dx, dy) || .001, ten = d / 96; this.state = nextState(ten, this.state);
+    F.vx -= F.vx * 10 * dt; F.vy -= F.vy * 10 * dt;
+    const stretch = Math.max(d - 48, 0); if (stretch > 0) { const f = Math.max(10 * stretch + 6.3 * (d - this.prevD) / dt, 0); F.vx += dx / d * f * dt; F.vy += dy / d * f * dt; }
+    const cap = [0, .25, .8, .8][this.state] * 64, sp = Math.hypot(F.vx, F.vy); if (sp > cap) { const k = cap ? cap / sp : 0; F.vx *= k; F.vy *= k; }
+    F.x += F.vx * dt; F.y += F.vy * dt; this.bounds(F); this.prevD = d; this.d = d;
+    if (ten >= 1) { this.alive = false; this.state = 3; this.deadT = 0; this.btn.disabled = false; burst(this.parts, (L.x + F.x) / 2, (L.y + F.y) / 2 - 6, 18, ['#e63333', '#660000', '#4dd94d', '#181420'], 55); }
+  }
+  tick(t, dt) {
+    const now = performance.now(), n = Math.min(4, Math.ceil(dt / (1 / 60))); for (let i = 0; i < n; i++) this.step(dt / n, now);
+    const g = this.g, L = this.L, F = this.F; g.drawImage(this.bg, 0, 0);
+    g.save(); g.beginPath(); g.rect(16, 16, this.W - 32, this.H - 32); g.clip(); dotRing(g, F.x, F.y - 6, 48, '#3e4862', 7); dotRing(g, F.x, F.y - 6, 96, '#6a2424', 9); g.restore();
+    if (this.alive) { const col = this.state === 3 ? ((t * 8 | 0) % 2 ? '#660000' : '#181420') : TCOL[this.state], sag = this.d < 48 ? Math.sqrt(48 * 48 - this.d * this.d) * .35 : 0; ropePix(g, F.x, F.y - 6, L.x, L.y - 6, sag, col, TSH[this.state], this.state >= 2 ? .7 : 0); }
+    const fr = Math.floor(t * 8), dead = !this.alive, ef = Math.min(2, Math.floor(this.deadT * 5)), fsp = Math.hypot(F.vx, F.vy), team = TEAM[0];
+    const draws = [[L.y, () => spr(g, 0, team, dead ? 'eliminated' : (L.sp > 4 ? 'walk_' : 'idle_') + L.dir, dead ? ef : L.sp > 4 ? fr : fr >> 2, L.x - 8, L.y - 15, !dead && L.flip)], [F.y, () => spr(g, 1, team, dead ? 'eliminated' : fsp > 6 ? 'pulled' : 'idle_down', dead ? ef : fr >> 2, F.x - 8, F.y - 15)]];
+    draws.sort((a, b) => a[0] - b[0]).forEach(d => d[1]());
+    if (!dead) { g.fillStyle = '#d9bd7c'; const bx = Math.round(L.x), by = Math.round(L.y - 21 + Math.sin(t * 5)); g.fillRect(bx - 2, by, 5, 1); g.fillRect(bx - 1, by + 1, 3, 1); g.fillRect(bx, by + 2, 1, 1); }
+    stepParts(this.parts, g, dt);
+    if ((this.outT -= dt) <= 0) {
+      this.outT = .1; this.out.dataset.s = this.state;
+      this.out.textContent = this.alive ? `ROPE ${(this.d / 16).toFixed(1)} m · TENSION ${Math.min(99, Math.round(this.d / .96))}% · ${TNAME[this.state]} · DRAG ${['0', '0.25', '0.8', '0.8'][this.state]}×` : 'SNAPPED · a pod of two cannot split, so both are out';
+    }
+  }
+}
+
+// crew cards
+const CYCLE = ['walk_down', 'idle_down', 'walk_side', 'walk_up', 'pulled', 'eliminated'];
+let crewColor = TEAM[0];
+class Crew {
+  constructor(card) { this.c = $('canvas', card); this.g = this.c.getContext('2d'); this.idx = +this.c.dataset.char; this.k = 0; this.lab = $('.anim-name', card); this.t0 = 0; $('.sprite-btn', card).addEventListener('click', () => { this.k = (this.k + 1) % CYCLE.length; this.t0 = performance.now() / 1000; this.label(); }); }
+  label() { const a = CYCLE[this.k]; this.lab.textContent = `${a} · ${ANIM[a][1]} frames`; }
+  tick(t) { const a = CYCLE[this.k], g = this.g, fr = a === 'eliminated' ? Math.floor((t - this.t0) * 3) % 5 : Math.floor(t * (a.startsWith('walk') ? 8 : 3)); g.clearRect(0, 0, 16, 16); spr(g, this.idx, crewColor, a, a === 'eliminated' ? Math.min(2, fr) : fr, 0, 0); }
+}
+
+// chain diagram in the score section, synced with the real agent ropes
+class SnapCv {
+  constructor(c) { this.c = c; c.width = 160; c.height = 44; this.g = c.getContext('2d'); this.R = rng(9); this.bg = document.createElement('canvas'); this.bg.width = 160; this.bg.height = 44; const bg = this.bg.getContext('2d'); for (let x = 0; x < 160; x += 16) { floorTile(bg, x, 12, this.R); floorTile(bg, x, 28, this.R); wallTile(bg, x, -4, this.R, WALL, true); } }
+  tick(t) {
+    const g = this.g; g.drawImage(this.bg, 0, 0); const xs = [14, 54, 94, 134], y = 18, fr = Math.floor(t * 2.5);
+    for (let k = 0; k < 3; k++) {
+      const ax = xs[k] + 12, bx = xs[k + 1] + 3, yy = y + 11;
+      if (linkAlive[k]) { const s = linkState[k]; ropePix(g, ax, yy, bx, yy, s >= 2 ? 0 : 3, TCOL[s], TSH[s], s >= 2 ? .6 : 0); }
+      else { ropePix(g, ax, yy, ax + 8, yy + 6, 0, '#660000', null); ropePix(g, bx, yy, bx - 8, yy + 6, 0, '#660000', null); }
+    }
+    AGENTS.forEach((a, k) => { const pulled = !linkAlive[1] && (k === 1 || k === 2) || (linkAlive[1] && linkState[1] >= 2 && (k === 1 || k === 2)); spr(g, a.sheet, a.color, pulled ? 'pulled' : 'idle_down', fr + k, xs[k], y); });
+  }
+}
+
+// ---------- build engine ----------
+const linkAlive = [true, true, true], linkState = [0, 0, 0];
+const PAST = { frame: 'framed', type: 'typed', place: 'placed', wipe: 'filled', paint: 'painted' }, PRES = { frame: 'framing', type: 'typing', place: 'placing', wipe: 'filling', paint: 'painting' };
+const sections = [], steps = []; let skip = RM, quiet = false, heroStart = 0; const HERO_MS = 3600; const T0 = performance.now();
+const animators = [];
+
+function initBuild() {
+  document.documentElement.classList.add('js-build');
+  for (const sec of $$('[data-sec]')) {
+    const S = { el: sec, id: sec.dataset.sec, steps: [], p: 0, timed: sec.dataset.sec === 'hero' }, free = [0, 0, 0, 0], endOf = new Map();
+    for (const el of $$('[data-b]', sec)) {
+      const type = el.dataset.b; let dur = { frame: 1, place: .6, wipe: .7, paint: 3 }[type] || 1, full = '';
+      if (type === 'type') { full = el.textContent.replace(/\s+/g, ' ').trim(); dur = .4 + Math.min(full.length, 220) / 70; }
+      if (el.dataset.dur) dur = +el.dataset.dur;
+      const par = el.parentElement.closest('[data-b]'), pEnd = par && sec.contains(par) ? (endOf.get(par) || 0) : 0;
+      let a = el.dataset.agent != null ? +el.dataset.agent : 0;
+      if (el.dataset.agent == null) { let best = 1e9; for (let i = 0; i < 4; i++) { const s = Math.max(free[i], pEnd) + free[i] * 1e-3; if (s < best) { best = s; a = i; } } }
+      const t0 = Math.max(free[a], pEnd), t1 = t0 + dur; free[a] = t1; endOf.set(el, t1);
+      const txt = full || el.textContent.replace(/\s+/g, ' ').trim(), label = el.dataset.label || (txt ? '"' + (txt.length > 26 ? txt.slice(0, 25) + '…' : txt) + '"' : 'colour bar');
+      const st = { el, type, agent: a, t0, t1, lp: -1, n: -1, full, label, sec: S, b: false };
+      S.steps.push(st); steps.push(st);
+    }
+    const T = Math.max(...free) || 1; for (const st of S.steps) { st.s0 = st.t0 / T * .97; st.s1 = st.t1 / T * .97; }
+    sections.push(S);
+  }
+  $('#fSteps').textContent = steps.length;
+}
+function render(st) {
+  const el = st.el, lp = st.lp, b = lp > 0 && lp < 1;
+  if (b !== st.b) { st.b = b; el.classList.toggle('bld', b); if (b) el.style.setProperty('--ac', AGENTS[st.agent].color); }
+  switch (st.type) {
+    case 'frame': el.style.setProperty('--d', clamp(lp / .6).toFixed(3)); el.style.setProperty('--f', clamp((lp - .6) / .4).toFixed(3)); break;
+    case 'place': { let o, s; if (lp <= 0) { o = 0; s = .9; } else if (lp < .6) { o = .2; s = .94; } else { const q = (lp - .6) / .4; o = 1; s = lp >= 1 ? 1 : q < .5 ? 1 + q * .16 : 1.08 - (q - .5) * .16; } el.style.setProperty('--o', o); el.style.setProperty('--s', s.toFixed(3)); break; }
+    case 'wipe': el.style.setProperty('--w', lp.toFixed(3)); break;
+    case 'type': { const L = st.full.length, n = lp >= 1 ? L : Math.floor(lp * L); if (n === st.n) break; st.n = n; if (n >= L) el.textContent = st.full; else el.innerHTML = esc(st.full.slice(0, n)) + '<span class="caret">​</span><span class="ghost">' + esc(st.full.slice(n)) + '</span>'; break; }
+    case 'paint': { const P = painters.get(el); if (P) P.set(lp >= 1 ? P.N : Math.floor(lp * P.N)); break; }
+  }
+}
+function targetOf(st, r) {
+  const lp = st.lp;
+  switch (st.type) {
+    case 'frame': { const d = clamp(lp / .6), f = clamp((lp - .6) / .4); return [r.left + r.width * d - r.width * .3 * f, r.top + r.height * d - r.height * .3 * f]; }
+    case 'type': { const c = $('.caret', st.el); if (c) { const cr = c.getBoundingClientRect(); return [cr.left + 1, cr.top + cr.height * .85]; } return [r.left, r.top]; }
+    case 'wipe': return [r.left + r.width * lp, r.top + r.height / 2];
+    case 'paint': { const P = painters.get(st.el), [px, py] = P.point(Math.floor(lp * P.N)); return [r.left + px * r.width / st.el.width, r.top + py * r.height / st.el.height]; }
+    default: return [r.left + r.width / 2, r.top + r.height / 2];
+  }
+}
+
+// log + HUD
+const logLines = [], logList = $('#logList');
+let logDirty = false;
+function log(html) { logLines.push(`<li><span>t+${((performance.now() - T0) / 1000).toFixed(1).padStart(5, '0')}</span> ${html}</li>`); if (logLines.length > 6) logLines.splice(0, logLines.length - 6); logDirty = true; }
+const who = i => `<b style="color:${AGENTS[i].color}">${AGENTS[i].name}</b>`;
+const bar = $('#bar'); for (let i = 0; i < 20; i++) bar.appendChild(document.createElement('span'));
+const crewStatus = $('#crewStatus'); AGENTS.forEach(a => { const s = document.createElement('span'); s.className = 'cs'; s.innerHTML = `<i style="background:${a.color}"></i><b>${a.name}</b><em>idle</em>`; crewStatus.appendChild(s); a.hudEm = $('em', s); });
+let lastPct = -1;
+function hud() {
+  let sum = 0; for (const st of steps) sum += Math.max(0, st.lp); const pct = Math.round(sum / steps.length * 100);
+  if (pct !== lastPct) { lastPct = pct; $('#pct').textContent = pct + '%'; [...bar.children].forEach((s, i) => s.classList.toggle('on', i < Math.round(pct / 5))); }
+  if (logDirty) { logDirty = false; logList.innerHTML = logLines.join(''); }
+}
+
+// agents
+const agentLayer = $('#agents');
+const ARROW = ['o', 'oo', 'ofo', 'offo', 'offfo', 'offffo', 'offfffo', 'offffffo', 'offfffffo', 'offffffffo', 'offfffoooo', 'offoffo', 'ofo offo', 'oo  offo', 'o    offo', '     offo', '      oo'];
+function arrowSvg(col) { let r = ''; ARROW.forEach((row, y) => [...row].forEach((ch, x) => { if (ch === 'o') r += `<rect x="${x}" y="${y}" width="1" height="1" fill="#181420"/>`; else if (ch === 'f') r += `<rect x="${x}" y="${y}" width="1" height="1" fill="${col}"/>`; })); return `<svg width="22" height="34" viewBox="0 0 11 17" shape-rendering="crispEdges">${r}</svg>`; }
+function initAgents() {
+  const vw = innerWidth, vh = innerHeight, starts = [[-80, -80], [vw + 80, -80], [-80, vh + 80], [vw + 80, vh + 80]];
+  for (const a of AGENTS) {
+    const el = document.createElement('div'); el.className = 'agent'; el.style.setProperty('--ac', a.color);
+    el.innerHTML = arrowSvg(a.color) + `<div class="tag"><canvas width="16" height="16"></canvas><span class="tx"><b>${a.name}</b><i>idle</i></span></div>`;
+    agentLayer.appendChild(el); Object.assign(a, { el, cv: $('canvas', el), act: 'idle', actEl: $('.tx i', el), x: starts[a.i][0], y: starts[a.i][1], vx: 0, vy: 0, flip: false, lastEl: null, fx: .5, fy: .5, key: '' });
+    a.cg = a.cv.getContext('2d');
+  }
+}
+function updateAgents(dt, t) {
+  const vw = innerWidth, vh = innerHeight, best = [null, null, null, null], score = [1e9, 1e9, 1e9, 1e9];
+  for (const st of steps) if (st.lp > 0 && st.lp < 1) { const r = st.el.getBoundingClientRect(), s = Math.abs(r.top + r.height / 2 - vh / 2); if (s < score[st.agent]) { score[st.agent] = s; best[st.agent] = st; st._r = r; } }
+  const mobile = vw < 700;
+  for (const a of AGENTS) {
+    const st = best[a.i]; let tx, ty, act;
+    if (st) { [tx, ty] = targetOf(st, st._r); act = PRES[st.type]; a.lastEl = st.el; a.fx = clamp((tx - st._r.left) / Math.max(1, st._r.width)); a.fy = clamp((ty - st._r.top) / Math.max(1, st._r.height)); }
+    else {
+      act = 'idle'; let ok = false;
+      if (a.lastEl) { const r = a.lastEl.getBoundingClientRect(); tx = r.left + r.width * a.fx + 18; ty = r.top + r.height * a.fy + 10; ok = ty > 70 && ty < vh - 90; }
+      if (!ok) { tx = vw - (mobile ? 64 : 176); ty = 84 + a.i * (mobile ? 46 : 58); }
+      tx += Math.sin(t * .9 + a.i * 1.7) * 7; ty += Math.cos(t * .7 + a.i * 2.3) * 5;
+    }
+    const k = 1 - Math.exp(-dt * (st ? 11 : 3.2)), nx = a.x + (tx - a.x) * k, ny = a.y + (ty - a.y) * k;
+    a.vx = (nx - a.x) / dt; a.vy = (ny - a.y) / dt; a.x = clamp(nx, -60, vw + 60); a.y = clamp(ny, -60, vh + 60);
+    if (!a.flip && a.x > vw - (mobile ? 70 : 180)) a.flip = true; else if (a.flip && a.x < vw - (mobile ? 110 : 250)) a.flip = false;
+    const px = clamp(a.x, 4, vw - 30), py = clamp(a.y, 52, vh - 56);
+    a.el.style.transform = `translate3d(${px.toFixed(1)}px,${py.toFixed(1)}px,0)`; a.el.classList.toggle('flip', a.flip);
+    a.hx = px + (a.flip ? -29 : 35); a.hy = py + 41;
+    if (act !== a.act) { a.act = act; a.actEl.textContent = act; a.hudEm.textContent = act; }
+    const sp = Math.hypot(a.vx, a.vy), strained = (a.i > 0 && linkAlive[a.i - 1] && linkState[a.i - 1] >= 2) || (a.i < 3 && linkAlive[a.i] && linkState[a.i] >= 2);
+    const anim = strained ? 'pulled' : sp > 80 ? 'walk_side' : act === 'idle' ? 'idle_down' : 'walk_down', fr = Math.floor(t * (anim === 'idle_down' ? 2.5 : 8)), flipS = anim === 'walk_side' && a.vx < 0, key = anim + fr % 4 + flipS;
+    if (key !== a.key) { a.key = key; a.cg.clearRect(0, 0, 16, 16); spr(a.cg, a.sheet, a.color, anim, fr, 0, 0, flipS); }
+  }
+}
+
+// ropes between agents
+const ropeCv = $('#ropes'), rg = ropeCv.getContext('2d'), rParts = []; let strain = 0;
+function drawRopes(dt, t) {
+  const S = 2, W = Math.ceil(innerWidth / S), H = Math.ceil(innerHeight / S);
+  if (ropeCv.width !== W || ropeCv.height !== H) { ropeCv.width = W; ropeCv.height = H; }
+  rg.clearRect(0, 0, W, H); const Dmax = clamp(innerWidth * .62, 380, 900), L0 = Dmax / 2;
+  for (let l = 0; l < 3; l++) {
+    if (!linkAlive[l]) continue; const A = AGENTS[l], B = AGENTS[l + 1], d = Math.hypot(B.hx - A.hx, B.hy - A.hy); let tt = d / Dmax; if (l === 1) tt = Math.max(tt, strain);
+    const s = linkState[l] = nextState(Math.min(tt, 1), linkState[l]), sag = (d < L0 ? Math.sqrt(L0 * L0 - d * d) * .4 : 0) + Math.sin(t * 1.3 + l) * 3 * (1 - Math.min(tt, 1));
+    const col = s === 3 ? ((t * 8 | 0) % 2 ? '#660000' : '#181420') : TCOL[s];
+    ropePix(rg, A.hx / S, A.hy / S, B.hx / S, B.hy / S, sag / S, col, TSH[s], s >= 2 ? .8 : 0);
+  }
+  stepParts(rParts, rg, dt, 90);
+}
+
+// section progress, the scripted snap, team status
+const snapStatus = $('#snapStatus');
+function updateBuild(now) {
+  const vh = innerHeight, atBottom = innerHeight + scrollY >= document.documentElement.scrollHeight - 4;
+  for (const S of sections) {
+    let p; if (skip) p = 1; else if (S.timed) p = heroStart ? clamp((now - heroStart) / HERO_MS) : 0; else { const r = S.el.getBoundingClientRect(); p = clamp((vh * .9 - r.top) / Math.max(r.height * .8, vh * .55)); if (atBottom) p = 1; }
+    if (S.timed && S.p >= 1) p = 1; S.p = p;
+    for (const st of S.steps) {
+      const lp = clamp((p - st.s0) / Math.max(1e-4, st.s1 - st.s0)); if (Math.abs(lp - st.lp) < 1e-4) continue;
+      const was = st.lp; st.lp = lp; render(st);
+      if (!quiet && was >= 0) { if (was < 1 && lp >= 1) log(`${who(st.agent)} ${PAST[st.type]} ${esc(st.label)}`); else if (was >= 1 && lp < 1) log(`${who(st.agent)} undid ${esc(st.label)}`); }
+    }
+  }
+  const sp = sections.find(s => s.id === 'score').p, alive = sp < .5; strain = sp >= .18 && sp < .5 ? .62 + (sp - .18) / .32 * .42 : 0;
+  if (linkAlive[1] && !alive) { linkAlive[1] = false; const A = AGENTS[1], B = AGENTS[2]; burst(rParts, (A.hx + B.hx) / 4, (A.hy + B.hy) / 4, 26, ['#e63333', '#660000', '#181420', '#e6d933'], 70); if (!quiet) log(`<b style="color:#e63333">SNAP</b> ${who(1)} x ${who(2)} · two pods of two`); teamStatus(); }
+  else if (!linkAlive[1] && alive) { linkAlive[1] = true; linkState[1] = 0; if (!quiet) log(`${who(1)} re-tied to ${who(2)} (rewind)`); teamStatus(); }
+}
+function teamStatus() {
+  const a = linkAlive[1], pods = a ? 1 : 2;
+  snapStatus.textContent = a ? 'One team of four, three links intact. If all four reach the exit together, the team scores 1,200.' : 'Tinker pulled too far and the middle link snapped. Now there are two pods of two, and a two-player pod from a four-player team is a bare-minimum squad, so each pod scores 10.';
+  $('#pods').textContent = pods; $('#fPods').textContent = pods; $('#fLinks').textContent = (a ? 3 : 2) + ' of 3';
+}
+
+// ---------- boot ----------
+function boot() {
+  for (const c of $$('[data-painter]')) {
+    const k = c.dataset.painter; let P;
+    if (k === 'letter') P = new LetterPainter(c); else if (k === 'maze') P = new MazePainter(c);
+    else if (k === 'scene') { P = new Scene(c); animators.push({ el: c, o: P, vis: true }); }
+    else if (k === 'game') { P = new GameView(c); animators.push({ el: c, o: P, vis: false }); }
+    painters.set(c, P);
+  }
+  const demo = new Demo($('#demoCv'), $('#readout'), $('#retie')); animators.push({ el: demo.c, o: demo, vis: false });
+  $$('.crew').forEach(card => { const o = new Crew(card); animators.push({ el: o.c, o, vis: false }); });
+  animators.push({ el: $('#snapCv'), o: new SnapCv($('#snapCv')), vis: false });
+  const brand = $('#brandCv').getContext('2d'); animators.push({ el: $('#brandCv'), vis: true, o: { tick(t) { brand.clearRect(0, 0, 16, 16); spr(brand, 0, TEAM[0], 'idle_down', Math.floor(t * 2.5), 0, 0); } } });
+  const io = new IntersectionObserver(es => es.forEach(e => { const a = animators.find(x => x.el === e.target); if (a) a.vis = e.isIntersecting; }), { rootMargin: '80px' });
+  animators.forEach(a => io.observe(a.el));
+
+  const pal = $('#palette');
+  TEAM.forEach((c, i) => { const b = document.createElement('button'); b.type = 'button'; b.className = 'sw'; b.style.background = c; b.setAttribute('aria-label', 'Team colour ' + (i + 1)); b.setAttribute('aria-pressed', i === 0); b.onclick = () => { crewColor = c; $$('.sw', pal).forEach(x => x.setAttribute('aria-pressed', x === b)); }; pal.appendChild(b); });
+  $$('.blocks').forEach(el => { const n = +el.dataset.pts / 50; for (let i = 0; i < Math.floor(n); i++) el.appendChild(document.createElement('i')); if (n % 1) { const s = document.createElement('i'); s.style.width = Math.max(2, Math.round(n % 1 * 8)) + 'px'; el.appendChild(s); } });
+
+  const copyBtn = $('#copyRun');
+  copyBtn.onclick = () => {
+    const txt = 'git clone https://github.com/shlokey755/fogbound\ncd fogbound\ngodot --path .', done = () => { copyBtn.textContent = 'Copied'; setTimeout(() => copyBtn.textContent = 'Copy', 1600); };
+    const fallback = () => { const r = document.createRange(); r.selectNodeContents($('.run pre')); const s = getSelection(); s.removeAllRanges(); s.addRange(r); copyBtn.textContent = 'Selected'; setTimeout(() => copyBtn.textContent = 'Copy', 1600); };
+    try { navigator.clipboard.writeText(txt).then(done, fallback); } catch (_) { fallback(); }
+  };
+  const skipBtn = $('#skip');
+  const syncSkip = () => skipBtn.textContent = skip ? 'Watch build' : 'Skip build';
+  skipBtn.onclick = () => { skip = !skip; quiet = true; syncSkip(); log(skip ? 'Build skipped. Everything placed at once.' : 'Watching the build again.'); }; syncSkip();
+  let rz; addEventListener('resize', () => { clearTimeout(rz); rz = setTimeout(() => demo.resize(), 120); });
+
+  initBuild(); initAgents(); teamStatus();
+  heroStart = performance.now() + 350;
+  log('4 agents online · one pod · 3 links');
+  let last = performance.now();
+  const frame = now => {
+    const dt = Math.min(.05, (now - last) / 1000) || .016, t = now / 1000; last = now;
+    updateBuild(now); quiet = false;
+    if (!RM) { updateAgents(dt, t); drawRopes(dt, t); }
+    for (const a of animators) if (!a.drawn || (a.vis && (!RM || a.o instanceof Demo))) { a.o.tick(t, dt); a.drawn = true; }
+    hud(); requestAnimationFrame(frame);
+  };
+  requestAnimationFrame(frame);
+}
+Promise.all(IMGS.map(i => i.complete ? 0 : new Promise(r => { i.onload = r; i.onerror = r; }))).then(boot);
+})();
+</script>
+</body>
+</html>
