@@ -25,7 +25,9 @@ New to game development? Start with [`docs/PROCESS.md`](docs/PROCESS.md): a ment
 
 ## Website
 
-[`site/index.html`](site/index.html) is a single-file website for the game. Four tethered pixel-art agent cursors (the game's own characters) build each section as you scroll, using the real sprite sheets and palette from `tools/make_sprites.py`, `tools/make_icon.py` and `autoload/level_data.gd`. It includes a playable tether sandbox (real `game_state.gd` constants), a 320x180 fog view with wall-blocked light, and the level mazes carved live. Open the file in a browser, or serve it with GitHub Pages (Settings → Pages → deploy from `main`, folder `/`, then visit `/site/`). The sprites are embedded as data URIs, so after regenerating sprites, re-embed them in the `SHEETS` array.
+[`docs/index.html`](docs/index.html) is a single-file website for the game, live at **https://shlokey755.github.io/fogbound/**. Four tethered pixel-art agent cursors (the game's own characters) build each section as you scroll, using the real sprite sheets and palette from `tools/make_sprites.py`, `tools/make_icon.py` and `autoload/level_data.gd`. It includes a playable tether sandbox (real `game_state.gd` constants), a 320x180 fog view with wall-blocked light, and the level mazes carved live.
+
+GitHub Pages serves it from `main`, folder `/docs` (Settings → Pages). `docs/.nojekyll` turns off Jekyll so the page is served exactly as written. The sprites are embedded as data URIs, so after regenerating sprites, re-embed them in the `SHEETS` array.
 
 ## Play offline (bots)
 
